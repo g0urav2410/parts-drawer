@@ -1,0 +1,8 @@
+Part,Part number,Quantity,Notes
+ESP32 dev board,ESP32-DEVKITC-32E,1,Any 30-pin ESP32 board also fits
+Temperature and humidity sensor,BME280,1,3.3 V version
+OLED display 0.96 inch,SSD1306,1,I2C
+18650 battery 3000mAh,INR18650-30Q,1,
+Li-ion charger module,TP4056,1,With protection
+Jumper wire 20 cm,,8,Female to female
+M3 screw 8 mm,,4,
