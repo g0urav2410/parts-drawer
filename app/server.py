@@ -24,7 +24,7 @@ from store import Problem, Store
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 PORT = 8137
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 KICAD_TOKEN = "parts-drawer"
 # What a paired phone may do. Settings, files on this computer, deleting and joining stay at the computer.
 PHONE_MAY = {"state", "history", "stock", "count_up", "split", "drop_spot", "undo", "quick_preview", "quick_add", "edit_part", "add_place", "receive",
@@ -48,6 +48,7 @@ def home_address():
 class App:
     phone_bind = "0.0.0.0"
     phone_server = None
+    window = None  # set when it runs as an app with a window of its own
     phone_poll = 0.5
     def __init__(self, data, port=PORT, use_kicad=True, demo=False):
         self.data, self.port, self.use_kicad, self.demo = data, port, use_kicad, demo
@@ -75,13 +76,13 @@ class App:
         s = self.store.state()
         s["kicad"] = {"found": bool(self.kicad.share), "ready": self.kicad.ready, "footprints": len(self.kicad.footprints),
                       "file": os.path.join(self.data, "Parts Drawer.kicad_httplib")}
-        s["data_folder"], s["demo"], s["version"], s["phone"] = self.data, self.demo, VERSION, False
+        s["data_folder"], s["demo"], s["version"], s["phone"], s["window"] = self.data, self.demo, VERSION, False, bool(self.window)
         return s
 
     def phone_state(self):
         """The same, without anything about the computer itself."""
         s = self.do_state()
-        s["phone"], s["data_folder"], s["kicad"]["file"] = True, "", ""
+        s["phone"], s["window"], s["data_folder"], s["kicad"]["file"] = True, False, "", ""
         s["settings"] = {k: v for k, v in s["settings"].items() if not k.startswith("kicad_")}
         return s
 
@@ -121,6 +122,24 @@ class App:
         if not self.phone_server:
             return {"on": False}
         return {"on": True, "address": f"http://{where}:{self.port + 1}" if where else "", "key": self.store.private("phone_key")}
+
+    # ---- only when it runs as an app -------------------------------------
+    def do_show_window(self):
+        """A second start brings the first window forward instead of opening another."""
+        if self.window:
+            self.window.show()
+        return bool(self.window)
+
+    def do_open_folder(self):
+        if not self.window:
+            raise Problem("Open the folder yourself: " + self.data)
+        self.window.open_folder(self.data)
+
+    def do_change_folder(self):
+        """Pick another inventory folder. The app then starts again with it. True when one was picked."""
+        if not self.window or self.demo:
+            raise Problem("Start the program with --data and the folder you want.")
+        return self.window.change_folder(self.data)
 
     def do_save_settings(self, **f):
         for k, what in (("kicad_share", "footprints"), ("kicad_projects", "")):
@@ -397,7 +416,7 @@ def handler(app, phone=False):
                     got = app.kicad_get(path[len("/kicad/v1"):])
                     return self.send(200, got) if got is not None else self.send(404, {"error": "Not found"})
                 if path == "/ping":
-                    return self.send(200, {"program": "Parts Drawer"})
+                    return self.send(200, {"program": "Parts Drawer", "window": bool(app.window)})
                 if path == "/export/parts.csv":
                     return self.send(200, app.store.csv_parts(), "text/csv", {"Content-Disposition": "attachment; filename=parts.csv"})
                 if path == "/export/buy-list.csv":
@@ -463,7 +482,7 @@ def handler(app, phone=False):
                 return
             import traceback
             traceback.print_exc()
-            self.send(500, {"error": "Something went wrong inside the program. Nothing was saved. Details are in its window."})
+            self.send(500, {"error": "Something went wrong inside the program. Nothing was saved. Try again, and if it stays, tell us on GitHub."})
     return H
 
 
@@ -494,34 +513,58 @@ def already_running(port):
         return False
 
 
-def serve(a, data):
-    address = f"http://localhost:{a.port}"
+class Busy(Exception):
+    """The port is taken. .ours is True when it is Parts Drawer itself."""
+
+    def __init__(self, port):
+        self.ours = already_running(port)
+        super().__init__("Parts Drawer is already running." if self.ours else
+                         f"Another program is using port {port}. Start with a different one: --port {port + 1}")
+
+
+def start(data, port, demo=False):
+    """Open the inventory and get ready to answer. Returns (server, app); the caller runs and stops it."""
     try:
-        server = Server(("127.0.0.1", a.port), BaseHTTPRequestHandler)
+        server = Server(("127.0.0.1", port), BaseHTTPRequestHandler)
     except OSError:
-        if already_running(a.port):
-            print("Parts Drawer is already running. Opening it.")
-            if not a.no_browser:
-                webbrowser.open(address)
-            return 0
-        print(f"Another program is using port {a.port}. Start with a different one: --port {a.port + 1}")
-        return 1
-    os.makedirs(data, exist_ok=True)
+        raise Busy(port)
     try:
-        app = App(data, a.port, demo=a.demo)
-    except Problem as e:
-        print(e)
-        return 1
-    if a.demo:
-        import demo
-        demo.fill(app)
-    app.write_httplib()
+        os.makedirs(data, exist_ok=True)
+        app = App(data, port, demo=demo)
+        if demo:
+            import demo as made_up
+            made_up.fill(app)
+        app.write_httplib()
+    except BaseException:
+        server.server_close()
+        raise
     app.start_kicad()
     server.RequestHandlerClass = handler(app)
     try:
         app.open_phone_door()
     except Problem as e:
         print(e)
+    return server, app
+
+
+def stop(server, app):
+    server.server_close()
+    app.close_phone_door()
+    app.store.db.close()
+
+
+def serve(a, data):
+    address = f"http://localhost:{a.port}"
+    try:
+        server, app = start(data, a.port, a.demo)
+    except Busy as e:
+        print(e)
+        if e.ours and not a.no_browser:
+            webbrowser.open(address)
+        return 0 if e.ours else 1
+    except Problem as e:
+        print(e)
+        return 1
     print(f"Parts Drawer is open at {address}\nKeep this window open while you use it. Close it to stop.")
     if not a.no_browser:
         threading.Timer(0.4, webbrowser.open, (address,)).start()
@@ -530,9 +573,7 @@ def serve(a, data):
     except KeyboardInterrupt:
         pass
     finally:
-        server.server_close()
-        app.close_phone_door()
-        app.store.db.close()
+        stop(server, app)
     return 0
 
 

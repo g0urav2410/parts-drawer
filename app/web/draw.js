@@ -118,3 +118,25 @@ function footprintSvg(fp) {
     fp.shapes.filter(s => s.layer !== "SilkS").map(line).join("")}</g>${fp.pads.map(pad).join("")}<g fill="none" stroke-linecap="round">${fp.shapes.filter(s => s.layer === "SilkS").map(line).join("")}</g>
     <path d="M${n(x0 + m * .6)} ${n(by)}h${bar}" stroke="#fff" stroke-width="${n(thin * 2)}"/><text x="${n(x0 + m * .6 + bar + thin * 5)}" y="${n(by + H * .017)}" font-size="${n(Math.max(W, H) * .05)}" fill="#fff">${bar} mm</text></svg>`;
 }
+
+/* Loose parts lying in a drawer: more pieces, a fuller drawer. The same part always lies the same way. */
+function heap(p, qty) {
+  const n = p.level === "plenty" ? 26 : p.level === "few" ? 3 : qty <= 4 ? qty : Math.min(26, Math.round(4 + Math.log2(qty / 4) * 3));
+  if (!n) return "";
+  let seed = p.id * 7919 + 17;
+  const next = () => (seed = seed * 48271 % 2147483647) / 2147483647;
+  const one = glyph(p).replace(/^<svg[^>]*>|<\/svg>$/g, ""), wide = 128, high = 40, size = BODY[p.package]?.[0], big = size ? Math.min(1.35, 20 / (Math.min(size, 5.3) * 7.5)) : .8;
+  let s = "";
+  for (let i = 0; i < n; i++) {
+    const x = 14 + next() * (wide - 28), y = high - 7 - next() * Math.min(26, 5 + n), a = Math.round(next() * 70 - 35);
+    s += `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)}) rotate(${a}) scale(${big.toFixed(2)}) translate(-22 -14)">${one}</g>`;
+  }
+  return `<svg class="heap" viewBox="0 0 ${wide} ${high}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">${s}</svg>`;
+}
+/* Small pictures for the menu */
+const ICONS = {
+  home: "M3 9l7-6 7 6v8h-5v-5H8v5H3z", parts: "M1 10h3M16 10h3M4 6.5h12v7H4zM7.5 6.5v7M10.5 6.5v7", storage: "M3 2.5h14v15H3zM3 7.5h14M3 12.5h14M8.5 5h3M8.5 10h3M8.5 15h3",
+  count: "M4 3v14M8 3v14M12 3v14M16 3v14M2 14.5L18 5.5", projects: "M5 5h10v10H5zM8 5V2M12 5V2M8 18v-3M12 18v-3M5 8H2M5 12H2M18 8h-3M18 12h-3", buy: "M2 3h2.5l2 9h8.5l2-6.5H5.3M7.5 16.5h.1M14 16.5h.1",
+  history: "M10 5.5V10l3 2M10 2.5a7.5 7.5 0 1 1-7.1 5M2.5 3v4.5H7", settings: "M3 5.5h8M15 5.5h2M3 14.5h2M9 14.5h8M13 3.5v4M7 12.5v4",
+};
+const icon = k => `<svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[k]}"/></svg>`;

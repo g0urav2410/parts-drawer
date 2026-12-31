@@ -79,16 +79,21 @@ function matches(p, text) {
 const short = p => p.label ? `${p.label} ${p.package}`.trim() : p.name; // what goes on a drawer label
 const fullPrice = p => p.price == null ? null : p.price_taxed === 0 ? p.price * (1 + S.settings.tax_percent / 100) : p.price;
 const kindGroups = (all = S.kinds) => [...new Set(all.map(k => k.grp))].map(g => [g, all.filter(k => k.grp === g)]);
+// every kind has its own colour, the same one on every screen
+const tint = kind => `--k:var(--k${Math.max(0, S.kinds.findIndex(k => k.name === kind)) % 12})`;
+// small parts are drawn larger here, but an 0402 still looks smaller than an 0805
+const zoom = p => { const b = BODY[p.package]; return b ? Math.min(1.9, 44 / (b[0] * 7.5), 32 / (b[1] * 7.5)) : 1.15; };
+const pic = p => h`<span class="pic" style="${tint(p.category)};--zoom:${Math.max(1, zoom(p)).toFixed(2)}">${raw(glyph(p))}</span>`;
 const kindOptions = (chosen, all) => kindGroups(all).map(([g, ks]) => h`<optgroup label="${g}">${ks.map(k => h`<option ${k.name === chosen ? raw("selected") : ""}>${k.name}</option>`)}</optgroup>`);
 
 /* ---- routes ---- */
-const route = () => { const [view, id] = location.hash.slice(1).split("/"); return { view: view || "parts", id: +id || null }; };
+const route = () => { const [view, id] = location.hash.slice(1).split("/"); return { view: view || "home", id: +id || null }; };
 const go = to => { if (location.hash === "#" + to) render(); else location.hash = to; };
 addEventListener("hashchange", () => { ui.place = null; render(); main.scrollTop = 0; });
 
 function render() {
   const { view, id } = route();
-  const nav = [["parts", "Parts", S.parts.length], ["storage", "Storage", S.places.length], ["count", "Count", S.parts.filter(unknown).length], ["projects", "Projects", S.projects.length], ["buy", "Buy list", S.buy.length], ["history", "History", ""], !S.phone && ["settings", "Settings", ""]].filter(Boolean);
+  const nav = [["home", "Home", ""], ["parts", "Parts", S.parts.length], ["storage", "Storage", S.places.length], ["count", "Count", S.parts.filter(unknown).length], ["projects", "Projects", S.projects.length], ["buy", "Buy list", S.buy.length], ["history", "History", ""], !S.phone && ["settings", "Settings", ""]].filter(Boolean);
   document.body.classList.toggle("phone", !!S.phone);
   if (view === "at" && PL.has(id)) { // the link inside a drawer label's code
     ui.place = { id, slot: location.hash.split("/")[2] || "" };
@@ -98,17 +103,38 @@ function render() {
   if (!S.settings.ready) return viewWelcome();
   document.body.classList.remove("first");
   put($("#rail"), h`<div class="brand">Parts Drawer</div>
-    ${nav.map(([k, t, n]) => h`<a href="#${k}" ${k === view ? raw('aria-current="page"') : ""}>${t}<span class="num">${n || ""}</span></a>`)}
+    ${nav.map(([k, t, n]) => h`<a href="#${k}" ${k === view ? raw('aria-current="page"') : ""}><span>${raw(icon(k))}${t}</span><span class="num">${n || ""}</span></a>`)}
     <div class="foot"><button data-do="kicad">Use in KiCad</button><button data-do="theme">${document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"} screen</button></div>`);
   const keep = document.activeElement?.id, pos = document.activeElement?.selectionStart;
-  ({ parts: viewParts, storage: viewStorage, count: viewCount, projects: id ? viewProject : viewProjects, buy: viewBuy, history: viewHistory, settings: viewSettings }[view] || viewParts)(id);
+  ({ home: viewHome, parts: viewParts, storage: viewStorage, count: viewCount, projects: id ? viewProject : viewProjects, buy: viewBuy, history: viewHistory, settings: viewSettings }[view] || viewHome)(id);
   if (view === "parts" && id && P.has(id)) showPart(id);
   else if (view === "storage" && ui.place) showDrawer();
   else if (view === "projects" && ui.sidePart && P.has(ui.sidePart)) showPart(ui.sidePart);
   else side.hidden = true;
   if (view !== "projects") ui.sidePart = null;
   if (keep) { const el = document.getElementById(keep); if (el && el !== document.activeElement) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* number boxes have no cursor position */ } } }
-  document.title = ({ parts: "Parts", storage: "Storage", count: "Count", projects: "Projects", buy: "Buy list", history: "History", settings: "Settings" }[view] || "Parts") + " | Parts Drawer";
+  document.title = ({ home: "Home", parts: "Parts", storage: "Storage", count: "Count", projects: "Projects", buy: "Buy list", history: "History", settings: "Settings" }[view] || "Home") + " | Parts Drawer";
+}
+
+/* ---- home ---- */
+function viewHome() {
+  const counted = S.parts.filter(p => !unknown(p)).length, used = S.kinds.map(k => [k.name, S.parts.filter(p => p.category === k.name).length]).filter(k => k[1]);
+  const low = S.parts.filter(p => isLow(p) || (p.counted && !p.qty && p.min_qty)), now = S.projects.filter(j => j.status !== "old");
+  const boards = [...now].sort((a, b) => (b.plan > 0) - (a.plan > 0) || (b.can_build ?? 1e9) - (a.can_build ?? 1e9) || b.id - a.id);
+  const steps = [
+    ["Bring in your parts lists", S.projects.length ? `${plural(S.projects.length, "list")} here, with ${plural(S.parts.length, "part")}` : "From KiCad, a shop order or your own sheet", S.projects.length > 0 || counted > 0, h`<button data-do="import">Bring in a list</button>`],
+    ["Say where you keep things", S.places.length ? plural(S.places.length, "place") : "A cabinet with numbered drawers, or just a box with a name", S.places.length > 0, h`<a class="button" href="#storage">Add a place</a>`],
+    ["Count what you have", S.parts.length ? `${counted} of ${S.parts.length} done. One tap each: None, Few or Plenty` : "One tap for each part: None, Few or Plenty", S.parts.length > 0 && counted >= S.parts.length * .8, h`<a class="button" href="#count">Start counting</a>`]];
+  const todo = steps.findIndex(s => !s[2]);
+  put(main, h`${demoNote()}<form class="hello" data-form="look"><h1>What are you looking for?</h1><div class="row"><input id="homefind" class="find" type="search" placeholder="100nF 0603, regulator, blue box" aria-label="Find a part" autocomplete="off"><button class="main">Find</button><button type="button" data-do="quick">Add parts</button></div></form>
+    ${S.parts.length > 0 && h`<section class="shelf"><h2>${plural(S.parts.length, "part")}, ${plural(used.length, "kind")}</h2><div class="bands">${used.map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)};flex-grow:${Math.sqrt(n).toFixed(2)}" title="${k}: ${n}" aria-label="${k}, ${plural(n, "part")}"></button>`)}</div>
+      <div class="legend">${[...used].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)}"><i></i>${k} <span class="num">${n}</span></button>`)}</div></section>`}
+    ${todo >= 0 && h`<section class="panel steps3"><h2>Get it ready</h2><ol>${steps.map(([t, about, done, go], i) => h`<li class="${done ? "done" : i === todo ? "now" : ""}"><span class="mark" aria-hidden="true">${done ? "\u2713" : i + 1}</span><div><b>${t}</b><span>${about}</span></div>${!done && go}</li>`)}</ol></section>`}
+    <div class="panels">${boards.length > 0 && h`<section class="panel"><div class="row"><h2>What you can build</h2><a class="push" href="#projects">All projects</a></div><ul>${boards.slice(0, 5).map(j => { const [r, all] = readyOf(j); return h`<li data-do="project" data-id="${j.id}"><span class="made ${j.can_build === 0 ? "zero" : ""}">${j.can_build ?? "Many"}</span><div><button class="name" data-do="project" data-id="${j.id}">${title(j.id)}</button><div class="bar"><i class="have" style="width:${all ? r / all * 100 : 0}%"></i></div><span>${r} of ${all} parts ready${j.plan ? `, planning ${j.plan}` : ""}</span></div></li>`; })}</ul></section>`}
+      <section class="panel"><div class="row"><h2>Running low</h2>${S.buy.length > 0 && h`<a class="push" href="#buy">Buy list</a>`}</div>${low.length ? h`<ul>${low.slice(0, 5).map(p => h`<li data-do="open" data-id="${p.id}">${pic(p)}<div><button class="name" data-do="open" data-id="${p.id}">${p.name}</button><span>${p.level === "few" ? "Only a few left" : `${p.qty} left, keep ${p.min_qty}`}</span></div></li>`)}</ul>` : h`<p class="soft">Nothing is low. Set "Keep at least" on a part, or mark it Few, and it shows here.</p>`}</section>
+      <section class="panel"><div class="row"><h2>Lately</h2><a class="push" href="#history">History</a></div><ul id="lately"><li class="soft">Nothing yet. Parts you add or take show here.</li></ul></section></div>`);
+  call("history").then(list => { const el = $("#lately"), seen = new Set(), rows = list.filter(m => !m.undone && !m.undo_of && !(m.build_id && seen.has(m.build_id)) && (!m.build_id || seen.add(m.build_id))).slice(0, 5);
+    if (el && rows.length) put(el, h`${rows.map(m => { const p = P.get(m.part_id); return m.build_id ? h`<li><span class="made">${m.boards}</span><div><b>Built ${m.build}</b><span>${when(m.at)}</span></div></li>` : h`<li data-do="open" data-id="${m.part_id}">${p && pic(p)}<div><button class="name" data-do="open" data-id="${m.part_id}">${m.part}</button><span>${m.why}${m.delta && !/^Marked/.test(m.why) ? ` ${Math.abs(m.delta)}` : ""}, ${when(m.at)}</span></div></li>`; })}`); }).catch(() => {});
 }
 
 /* ---- parts ---- */
@@ -134,11 +160,11 @@ function drawList() {
   put(el, h`<div class="row" style="margin-bottom:10px"><div class="chips">${SHOWS.map(([k, t, f]) => { const n = base.filter(f).length; return (n || k === ui.show || k === "all") && h`<button data-do="show" data-v="${k}" aria-pressed="${k === ui.show}">${t} <span class="num">${n}</span></button>`; })}</div>
     <select id="cat" class="push" style="width:auto" aria-label="Kind of part"><option value="">Every kind</option>${kindOptions(ui.cat, S.kinds.filter(k => S.parts.some(p => p.category === k.name)))}</select></div>
     ${list.length ? h`<div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">Size</th><th class="hide-s">Where</th><th class="hide-s"></th><th class="r">On the shelf</th></tr></thead><tbody>
-    ${groups.map(([c, ps]) => [h`<tr class="group"><td colspan="6">${c}<span class="num">${ps.length}</span></td></tr>`, ps.map(p => partRow(p, id))])}</tbody></table></div>`
+    ${groups.map(([c, ps]) => [h`<tr class="group" style="${tint(c)}"><td colspan="6"><i class="swatch"></i>${c}<span class="num">${ps.length}</span></td></tr>`, ps.map(p => partRow(p, id))])}</tbody></table></div>`
     : h`<div class="sheet empty"><h2>Nothing matches</h2><p>${ui.find ? `No part here matches "${ui.find}".` : "No parts in this group."}</p><div class="row"><button data-do="clear">Show all parts</button>${ui.find && h`<button data-do="quick" data-text="${ui.find}">Add "${ui.find}"</button>`}</div></div>`}`);
 }
 const sub = p => [p.label && !p.name.toLowerCase().includes(p.label.toLowerCase()) && p.label, p.mpn !== p.name && p.mpn, p.brand].filter(Boolean).join(", ");
-const partRow = (p, on) => h`<tr data-do="open" data-id="${p.id}" class="${p.id === on ? "on" : ""}"><td class="g">${raw(glyph(p))}</td>
+const partRow = (p, on) => h`<tr data-do="open" data-id="${p.id}" class="${p.id === on ? "on" : ""}"><td class="g">${pic(p)}</td>
   <td class="what"><button class="name" data-do="open" data-id="${p.id}">${p.name}</button><span>${sub(p)}</span></td><td class="hide-s">${p.package}</td>
   <td class="hide-s">${slip(p)}</td><td class="hide-s">${stateTag(p)}</td><td class="r">${stepper(p)}</td></tr>`;
 // spot: 0 for the main place, a number for a second place, "" to let the program choose
@@ -197,7 +223,7 @@ function showPart(id) {
   const place = PL.get(p.place_id), band = p.base === "Resistors" && p.num != null ? bands(p.num) : null;
   const looks = p.code && ["Resistors", "Capacitors", "Inductors"].includes(p.base) && !(p.base === "Inductors" && p.kind !== "L");
   const kind = S.kinds.find(k => k.name === p.category) || { specs: [] }, details = [...new Set([...kind.specs, ...Object.keys(p.specs)])];
-  put(side, h`<header><h2>${p.name}</h2><button class="small" data-do="close-side" aria-label="Close details">Close</button><span class="soft">${[p.category, p.package, p.label].filter(Boolean).join(", ")}</span></header>
+  put(side, h`<header style="${tint(p.category)}">${pic(p)}<h2>${p.name}</h2><button class="small" data-do="close-side" aria-label="Close details">Close</button><span class="soft">${[p.category, p.package, p.label].filter(Boolean).join(", ")}</span></header>
   <section><div class="row"><span class="big">${amount(p)}</span><span>${unknown(p) ? "Not counted yet. Type how many, or just pick Few or Plenty." : "on the shelf"}</span>${p.counted ? h`<span class="push">${stateTag(p)}</span>` : ""}</div>
     <form data-form="stock" data-id="${id}">${p.spots.length > 0 && !p.level && h`<label style="margin-bottom:8px">In<select name="spot"><option value="0">${where(p)} (${homeQty(p)})</option>${p.spots.map(s => h`<option value="${s.id}">${spotName(s)} (${s.qty})</option>`)}</select></label>`}
     <div class="count"><input type="number" min="0" id="amount" inputmode="numeric" placeholder="Amount" aria-label="Amount"><button class="small" value="take" ${p.qty || p.level ? "" : raw("disabled")}>Take</button><button class="small" value="add">Add</button><button class="small" value="count">Set count</button></div></form>
@@ -263,9 +289,9 @@ function drawRacks() {
   const on = (pid, slot) => ui.place && ui.place.id === pid && (ui.place.slot || "") === (slot || "");
   const cabs = S.places.filter(p => p.kind === "cabinet"), boxes = S.places.filter(p => p.kind !== "cabinet");
   put(el, h`<div class="${finding ? "finding" : ""}">${cabs.map(c => { const loose = inside(c.id, ""); return h`<div class="row"><h2>${c.name}</h2><span class="soft">${plural(inside(c.id).length, "part")}</span><button class="plain push" data-do="edit-place" data-id="${c.id}">Edit</button></div>
-    <div class="cabinet"><div class="drawers" style="grid-template-columns:repeat(${c.cols},minmax(0,1fr));min-width:${c.cols * 105}px">${slots(c).flat().map(s => { const ps = inside(c.id, s); return h`<button class="drawer ${ps.length ? "" : "none"} ${ps.some(p => isLow(p) || (p.counted && !p.qty)) ? "low" : ""} ${hit(ps) ? "hit" : ""} ${on(c.id, s) ? "on" : ""}" data-do="drawer" data-id="${c.id}" data-slot="${s}" aria-label="Drawer ${s}, ${ps.length ? ps.map(p => p.name).join(", ") : "empty"}"><span class="slot"><span>${s}</span><span>${ps.length === 1 ? pileText(ps[0], c.id, s) : ps.length ? ps.length + " kinds" : ""}</span></span>${ps.length ? h`<span class="card"><span>${ps.map(short).join(", ")}</span></span>` : h`<span></span>`}<span class="pull"></span></button>`; })}</div></div>
+    <div class="cabinet"><div class="drawers" style="grid-template-columns:repeat(${c.cols},minmax(0,1fr));min-width:${c.cols * 116}px">${slots(c).flat().map(s => { const ps = inside(c.id, s); return h`<button class="drawer ${ps.length ? "" : "none"} ${ps.some(p => isLow(p) || (p.counted && !p.qty)) ? "low" : ""} ${hit(ps) ? "hit" : ""} ${on(c.id, s) ? "on" : ""}" data-do="drawer" data-id="${c.id}" data-slot="${s}" style="${ps.length ? tint(ps[0].category) : ""}" aria-label="Drawer ${s}, ${ps.length ? ps.map(p => p.name).join(", ") : "empty"}"><span class="slot"><span>${s}</span><span>${ps.length === 1 ? pileText(ps[0], c.id, s) : ps.length ? ps.length + " kinds" : ""}</span></span>${ps.length ? h`<span class="window">${ps.slice(0, 3).map(p => raw(heap(p, pile(p, c.id, s).qty)))}</span><span class="card"><span>${ps.map(short).join(", ")}</span></span>` : h`<span></span>`}</button>`; })}</div></div>
     ${loose.length > 0 && h`<p class="soft" style="margin:-18px 0 26px">${plural(loose.length, "part")} in this cabinet without a drawer: ${loose.map(p => p.name).slice(0, 5).join(", ")}</p>`}`; })}
-    ${boxes.length > 0 && h`<h2>Boxes and bags</h2><div class="boxes">${boxes.map(b => { const ps = inside(b.id); return h`<button class="box ${hit(ps) ? "hit" : ""} ${on(b.id) ? "on" : ""}" data-do="drawer" data-id="${b.id}" data-slot=""><h3>${b.name}</h3><span class="soft">${ps.length ? plural(ps.length, "part") + ": " + ps.slice(0, 3).map(p => p.name).join(", ") + (ps.length > 3 ? " and more" : "") : "Empty"}</span></button>`; })}</div>`}</div>`);
+    ${boxes.length > 0 && h`<h2>Boxes and bags</h2><div class="boxes">${boxes.map(b => { const ps = inside(b.id); return h`<button class="box ${hit(ps) ? "hit" : ""} ${on(b.id) ? "on" : ""}" data-do="drawer" data-id="${b.id}" data-slot=""><h3>${b.name}</h3>${ps.length > 0 && h`<span class="trio">${ps.slice(0, 4).map(pic)}</span>`}<span class="soft">${ps.length ? plural(ps.length, "part") + ": " + ps.slice(0, 3).map(p => p.name).join(", ") + (ps.length > 3 ? " and more" : "") : "Empty"}</span></button>`; })}</div>`}</div>`);
 }
 function showDrawer() {
   const pl = PL.get(ui.place.id);
@@ -273,7 +299,7 @@ function showDrawer() {
   const slot = ui.place.slot, ps = pl.kind === "cabinet" ? inside(pl.id, slot) : inside(pl.id), name = slot ? `${pl.name} ${slot}` : pl.name;
   side.dataset.id = "";
   put(side, h`<header><h2>${name}</h2><button class="small" data-do="close-side" aria-label="Close details">Close</button><span class="soft">${ps.length ? plural(ps.length, "part") : "Empty"}</span></header>
-    <section><ul class="plainlist">${ps.map(p => h`<li style="align-items:center">${raw(glyph(p))}<span class="what"><button class="name" data-do="jump" data-id="${p.id}">${p.name}</button><span>${p.package}</span></span><span class="push">${(x => stepper(p, x.qty, x.spot))(pile(p, pl.id, pl.kind === "cabinet" ? slot : null))}</span></li>`)}</ul>
+    <section><ul class="plainlist">${ps.map(p => h`<li style="align-items:center">${pic(p)}<span class="what"><button class="name" data-do="jump" data-id="${p.id}">${p.name}</button><span>${p.package}</span></span><span class="push">${(x => stepper(p, x.qty, x.spot))(pile(p, pl.id, pl.kind === "cabinet" ? slot : null))}</span></li>`)}</ul>
     <div class="row"><button class="main" data-do="quick" data-text=" in ${name}">Add new parts here</button>${pl.kind !== "cabinet" && h`<button data-do="edit-place" data-id="${pl.id}">Edit box</button>`}</div></section>
     <section><h3>Move a part here</h3><input id="movefind" type="search" placeholder="Type its name" autocomplete="off" aria-label="Find the part to move here"><div class="found" id="movelist"></div></section>`);
   side.hidden = false;
@@ -288,7 +314,7 @@ function viewCount() {
   const p = pool.find(x => !ui.skipped.has(x.id));
   if (!p) return put(main, h`<div class="top"><h1>Count</h1></div><div class="sheet empty"><h2>${S.parts.length ? "Every part has an amount" : "No parts yet"}</h2><p>${S.parts.length ? "New parts lists bring parts you have not counted. They show up here, one card at a time." : "Add parts or bring in a parts list first. Then count them here, one card at a time."}</p><a class="button" href="#parts">See the parts</a></div>`);
   put(main, h`<div class="top"><h1>Count</h1><span class="soft">${plural(pool.length, "part")} to go${ui.counted ? `, ${ui.counted} done` : ""}</span><select id="countkind" class="push" style="width:auto" aria-label="Kind of part"><option value="">Every kind</option>${kindOptions(ui.countKind, kinds)}</select></div>
-    <form class="sheet card-count" data-form="card" data-id="${p.id}"><div class="row"><span class="pic">${p.photo ? h`<img src="/files/${encodeURIComponent(p.photo)}" alt="">` : raw(glyph(p))}</span><div class="what"><h2>${p.name}</h2><span>${[p.category, p.package, sub(p)].filter(Boolean).join(", ")}</span>${p.uses.length > 0 && h`<span>Used in ${p.uses.slice(0, 2).map(title).join(", ")}${p.uses.length > 2 && ` and ${p.uses.length - 2} more`}</span>`}</div></div>
+    <form class="sheet card-count" data-form="card" data-id="${p.id}" style="${tint(p.category)}"><div class="row"><span class="pic huge" style="${tint(p.category)};--zoom:${Math.max(1, zoom(p)).toFixed(2)}">${p.photo ? h`<img src="/files/${encodeURIComponent(p.photo)}" alt="">` : raw(glyph(p))}</span><div class="what"><h2>${p.name}</h2><span>${[p.category, p.package, sub(p)].filter(Boolean).join(", ")}</span>${p.uses.length > 0 && h`<span>Used in ${p.uses.slice(0, 2).map(title).join(", ")}${p.uses.length > 2 && ` and ${p.uses.length - 2} more`}</span>`}</div></div>
       <div class="three-big"><button type="button" data-do="card" data-mode="none">None</button><button type="button" data-do="card" data-mode="few">Few</button><button type="button" data-do="card" data-mode="plenty">Plenty</button></div>
       <div class="row"><input type="number" min="0" id="cardqty" inputmode="numeric" placeholder="Or the exact number" aria-label="Exact number" style="flex:1;width:auto"><button class="main">Set count</button></div>
       <label>Where is it? You can leave this empty<input id="cardplace" list="placelist" autocomplete="off" value="${where(p)}" placeholder="${S.places.some(x => x.kind === "cabinet") ? "A3 or Blue box" : "Blue box"}"><datalist id="placelist">${S.places.map(x => h`<option value="${x.name}">`)}</datalist></label>
@@ -314,11 +340,12 @@ function viewProjects() {
       ${old.length > 0 && now.length > 0 && h`<button class="plain" data-do="old">${ui.old ? "Hide" : "Show"} ${plural(old.length, "older version")}</button>`}</section>`; })
       : h`<div class="sheet empty"><h2>No parts lists yet</h2><p>Bring in the list from any past project: a KiCad or JLCPCB parts list, or your own Excel sheet. You will see how many you can build and what is missing.</p><button class="main" data-do="import">Bring in a parts list</button></div>`}`);
 }
-function readyText(j) {
+const readyText = j => (([r, all]) => `${r} of ${all} ready`)(readyOf(j));
+function readyOf(j) {
   const need = new Map();
   for (const l of j.lines) if (!l.skip) need.set(l.part_id, (need.get(l.part_id) || 0) + l.qty / j.boards);
   const ready = [...need].filter(([id, n]) => enough(P.get(id), Math.ceil(+n.toFixed(6)))).length;
-  return `${ready} of ${need.size} ready`;
+  return [ready, need.size];
 }
 const needOf = (j, l, n) => l.skip ? 0 : Math.ceil(+(l.qty * n / j.boards).toFixed(6));
 function swaps(p, need) {
@@ -349,7 +376,7 @@ function viewProject(id) {
       <div style="padding:0 18px 16px"><div class="bar" role="img" aria-label="${have} ready, ${miss} short, ${unsure} not counted"><i class="have" style="width:${have / count * 100}%"></i><i class="miss" style="width:${miss / count * 100}%"></i><i class="unknown" style="width:${unsure / count * 100}%"></i></div>
       <p style="margin-top:7px">${have} of ${plural(total.size, "part")} ready${miss ? `, ${miss} short` : ""}${unsure ? `, ${unsure} not counted` : ""}</p></div></div>
     <div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">On the board</th><th>Where</th><th class="r">Need</th><th class="r">Have</th><th></th></tr></thead><tbody>${lines.map(l => { const p = P.get(l.part_id), need = needOf(j, l, n), all = needAll(p.id), ready = enough(p, all);
-      return h`<tr class="${ui.sidePart === p.id ? "on" : ""}" ${l.skip ? raw('style="opacity:.55"') : ""}><td class="g">${raw(glyph(p))}</td><td class="what"><button class="name" data-do="peek" data-id="${p.id}">${p.name}</button><span>${[p.package, sub(p)].filter(Boolean).join(", ")}</span>${l.name !== p.name && l.name !== p.mpn && !p.name.includes(l.name) && !(p.label && l.name.includes(p.label)) && h`<span>Here: ${l.name}</span>`}${l.note && h`<span>${l.note}</span>`}</td>
+      return h`<tr class="${ui.sidePart === p.id ? "on" : ""}" ${l.skip ? raw('style="opacity:.55"') : ""}><td class="g">${pic(p)}</td><td class="what"><button class="name" data-do="peek" data-id="${p.id}">${p.name}</button><span>${[p.package, sub(p)].filter(Boolean).join(", ")}</span>${l.name !== p.name && l.name !== p.mpn && !p.name.includes(l.name) && !(p.label && l.name.includes(p.label)) && h`<span>Here: ${l.name}</span>`}${l.note && h`<span>${l.note}</span>`}</td>
       <td class="hide-s soft" style="max-width:190px;overflow-wrap:anywhere">${l.refs}</td><td>${slip(p)}</td><td class="r qty">${l.skip ? "" : need}</td>
       <td class="r">${!unknown(p) ? h`<span class="qty">${amount(p)}</span>` : h`<span class="stepper"><input type="number" min="0" placeholder="Count" data-count="${p.id}" id="count-${p.id}-${l.id}" aria-label="How many ${p.name}"></span>`}</td>
       <td>${l.skip ? h`<button class="small" data-do="skip" data-id="${l.id}" data-v="">Put back</button>` : ready ? h`<span class="tag ok">Ready</span>` : h`${p.level === "few" ? h`<span class="tag low">Few left</span> ` : p.counted ? h`<span class="tag out">Short ${all - p.qty}</span> ` : ""}${swaps(p, all).map(q => h`<button class="small" data-do="swap" data-id="${l.id}" data-part="${q.id}" title="Check the voltage and type before you swap">Use ${q.name} (${amount(q)})</button> `)}<button class="plain" data-do="skip" data-id="${l.id}" data-v="1">Leave out</button>`}</td></tr>`; })}</tbody></table></div>${j.notes && h`<p style="margin-top:14px">${j.notes}</p>`}`);
@@ -362,7 +389,7 @@ function viewBuy() {
   put(main, h`<div class="top"><h1>Buy list</h1><span class="push"></span>${items.length > 0 && h`<a class="button" href="/export/buy-list.csv">Export list</a>`}</div>
     ${items.length ? h`<p style="margin-bottom:16px">${plural(items.length, "part")}${sum(items) ? `, about ${money(sum(items))}${withTax()}` : ""}${noPrice ? `, ${noPrice} without a price` : ""}.${check ? ` ${plural(check, "part is", "parts are")} not counted yet, so look in your drawers before paying.` : ""}</p>
     ${shops.map(s => { const list = items.filter(b => b.p.supplier === s); return h`<section style="margin-bottom:24px"><div class="row" style="margin-bottom:8px"><h2>${s || "No shop set"}</h2><span class="soft push">${sum(list) ? "about " + money(sum(list)) : ""}</span></div><div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">For</th><th class="r">Buy</th><th class="r hide-s">Cost</th><th class="r">Arrived</th></tr></thead><tbody>
-      ${list.map(b => h`<tr><td class="g">${raw(glyph(b.p))}</td><td class="what"><button class="name" data-do="jump" data-id="${b.p.id}">${b.p.name}</button><span>${[b.p.package, sub(b.p), b.p.lcsc].filter(Boolean).join(", ")}</span>${b.p.url && h`<a href="${b.p.url}" target="_blank" rel="noopener noreferrer">Shop page</a>`}</td>
+      ${list.map(b => h`<tr><td class="g">${pic(b.p)}</td><td class="what"><button class="name" data-do="jump" data-id="${b.p.id}">${b.p.name}</button><span>${[b.p.package, sub(b.p), b.p.lcsc].filter(Boolean).join(", ")}</span>${b.p.url && h`<a href="${b.p.url}" target="_blank" rel="noopener noreferrer">Shop page</a>`}</td>
       <td class="hide-s soft">${b.why.join("; ")}${b.uncounted && h` <span class="tag">Not counted</span>`}${b.extra > 0 && h` <button class="plain" data-do="extra-clear" data-id="${b.p.id}">Remove by-hand amount</button>`}</td><td class="r qty">${b.qty}</td><td class="r hide-s num">${b.p.price == null ? "" : money(fullPrice(b.p) * b.qty)}</td>
       <td class="r"><form class="stepper" data-form="receive" data-id="${b.p.id}"><input type="number" min="1" value="${b.qty}" id="arr-${b.p.id}" aria-label="How many ${b.p.name} arrived"><button style="width:auto;padding:0 10px;font-size:13px;font-weight:600">Put away</button></form></td></tr>`)}</tbody></table></div></section>`; })}`
     : h`<div class="sheet empty"><h2>Nothing to buy</h2><p>Parts show up here by themselves: when you plan boards in a project, or when a part drops below its "Keep at least" number.</p><a class="button" href="#projects">Plan a project</a></div>`}`);
@@ -384,7 +411,7 @@ async function viewHistory() {
       const all = list.filter(x => x.build_id === m.build_id && !x.undo_of);
       return h`<tr><td class="soft">${when(m.at)}</td><td class="what"><b>Built ${m.boards} x ${m.build}</b><span>${plural(all.length, "part")} taken</span></td><td class="r qty">${all.reduce((t, x) => t + x.delta, 0)}</td><td></td><td class="r">${m.build_undone ? h`<span class="soft">Undone</span>` : h`<button class="small" data-do="undo" data-build="${m.build_id}">Undo build</button>`}</td></tr>`;
     }
-    return h`<tr><td class="soft">${when(m.at)}</td><td class="what"><button class="name" data-do="jump" data-id="${m.part_id}">${m.part}</button><span>${m.why}${m.note && ", " + m.note}</span></td><td class="r qty">${m.delta > 0 ? "+" : ""}${m.delta}</td><td class="r num">${m.after}</td><td class="r">${m.undone ? h`<span class="soft">Undone</span>` : !m.undo_of && h`<button class="small" data-do="undo" data-move="${m.id}">Undo</button>`}</td></tr>`; })}</tbody></table></div>`);
+    return h`<tr><td class="soft">${when(m.at)}</td><td class="what"><button class="name" data-do="jump" data-id="${m.part_id}">${m.part}</button><span>${m.why}${m.note && ", " + m.note}</span></td><td class="r qty">${/^Marked/.test(m.why) ? "" : (m.delta > 0 ? "+" : "") + m.delta}</td><td class="r num">${{ "Marked plenty": "Plenty", "Marked few": "Few" }[m.why] ?? m.after}</td><td class="r">${m.undone ? h`<span class="soft">Undone</span>` : !m.undo_of && h`<button class="small" data-do="undo" data-move="${m.id}">Undo</button>`}</td></tr>`; })}</tbody></table></div>`);
 }
 
 /* ---- settings ---- */
@@ -407,7 +434,7 @@ function viewWelcome() {
   document.body.classList.add("first");
   if ($("form[data-form=welcome]")) return;
   put(main, h`<div class="welcome"><h1>Parts Drawer</h1><p style="margin-top:8px">Know what parts you have, where they are, and what you can build. Everything stays on this computer.</p>
-    <form class="sheet" data-form="welcome"><div><h2>Before you start</h2><p class="soft">Prices use these. You can change them later in Settings.</p></div>${moneyFields(S.settings)}<div><button class="main">Start</button></div></form></div>`);
+    <form class="sheet" data-form="welcome"><div><h2>Before you start</h2><p class="soft">Prices use these. You can change them later in Settings.</p></div>${moneyFields(S.settings)}<div class="row"><button class="main">Start</button>${S.window && !S.demo && h`<button type="button" class="plain push" data-do="change-folder">I already have an inventory folder</button>`}</div></form></div>`);
   document.title = "Welcome | Parts Drawer";
 }
 function viewSettings() {
@@ -423,8 +450,8 @@ function viewSettings() {
     <section><div class="row" style="margin-bottom:10px"><h2>Kinds of parts</h2><button class="push" data-do="new-kind">Add a kind</button></div>
       <p class="soft" style="margin-bottom:10px">Rename them, choose which details each one keeps, or add your own.</p>
       <div class="sheet"><table><thead><tr><th></th><th>Kind</th><th class="hide-s">Details kept</th><th class="r">Parts</th><th></th></tr></thead><tbody>${kindGroups().map(([g, ks]) => [h`<tr class="group"><td colspan="5">${g}</td></tr>`,
-        ks.map(k => h`<tr><td class="g">${raw(glyph({ base: k.base, package: "" }))}</td><td class="what"><b>${k.name}</b>${k.words && h`<span>Also: ${k.words}</span>`}</td><td class="hide-s soft">${k.specs.join(", ")}</td><td class="r num">${count(k) || ""}</td><td class="r"><button class="small" data-do="edit-kind" data-kind="${k.name}">Edit</button></td></tr>`)])}</tbody></table></div></section>
-    <section class="sheet"><h2>Your data</h2><p>Everything is in this folder. Copy it to move to another computer.</p><code class="code">${S.data_folder}</code>
+        ks.map(k => h`<tr><td class="g"><span class="pic" style="${tint(k.name)}">${raw(glyph({ base: k.base, package: "" }))}</span></td><td class="what"><b>${k.name}</b>${k.words && h`<span>Also: ${k.words}</span>`}</td><td class="hide-s soft">${k.specs.join(", ")}</td><td class="r num">${count(k) || ""}</td><td class="r"><button class="small" data-do="edit-kind" data-kind="${k.name}">Edit</button></td></tr>`)])}</tbody></table></div></section>
+    <section class="sheet"><h2>Your data</h2><p>Everything is in this folder. Copy it to move to another computer.</p><code class="code">${S.data_folder}</code>${S.window && h`<div class="row"><button data-do="open-folder">Open this folder</button>${!S.demo && h`<button data-do="change-folder">Use another folder</button>`}</div>`}
       <div class="row"><button data-do="backup">Back up now</button><a class="button" href="/export/parts.csv">Export all parts</a><button data-do="import">Bring in a list or stock sheet</button></div>
       <p class="soft">A backup is also made on each day you use it. An exported sheet can be brought back in here or in another Parts Drawer.</p><p class="soft">Version ${S.version}</p></section></div>`);
 }
@@ -432,7 +459,7 @@ function drawPhone(f) {
   const el = $("#phonebox");
   if (!el) return;
   const link = f.on && f.address && `${f.address}/#pair=${f.key}`;
-  put(el, h`<h2>Use it from your phone</h2>${!f.on ? h`<p>Count, find and take parts while you stand at the drawers. Your phone must be on the same Wi-Fi as this computer.</p><p class="soft">Only phones that scan the code can see your parts. The connection is not encrypted, so turn it on only on a network you trust. If your computer asks whether to allow Python, choose private networks.</p><div><button class="main" data-do="phone-on">Turn on phone access</button></div>`
+  put(el, h`<h2>Use it from your phone</h2>${!f.on ? h`<p>Count, find and take parts while you stand at the drawers. Your phone must be on the same Wi-Fi as this computer.</p><p class="soft">Only phones that scan the code can see your parts. The connection is not encrypted, so turn it on only on a network you trust. If your computer asks whether to allow Parts Drawer or Python, choose private networks.</p><div><button class="main" data-do="phone-on">Turn on phone access</button></div>`
     : !link ? h`<p>This computer is not on a Wi-Fi or home network right now. Connect it, then open Settings again.</p><div><button data-do="phone-off">Turn off phone access</button></div>`
     : h`<div class="pairing">${raw(qrSvg(link))}<div class="form"><ol class="steps"><li>Connect the phone to the same Wi-Fi as this computer.</li><li>Scan this code with the phone's camera and open the link.</li><li>Add the page to the home screen to keep it at hand.</li></ol><p class="soft">Anyone with this code can see and change your parts, so do not share a picture of it. This computer must stay on.</p><p class="soft">Address: ${f.address}</p><div class="row"><button data-do="phone-off">Turn off phone access</button><button class="plain" data-do="phone-new">Disconnect all phones</button></div></div></div>`}`);
 }
@@ -484,7 +511,7 @@ function importDialog() {
     <div class="maps">${g.sheets.length > 1 && h`<label>Sheet<select data-imp="sheet">${g.sheets.map((s, i) => h`<option value="${i}" ${i === g.sheet ? raw("selected") : ""}>${s}</option>`)}</select></label>`}
       ${m.target === "project" && h`<label>Project<input name="project" required list="names" value="${m.project}"><datalist id="names">${[...new Set(S.projects.map(p => p.name))].map(x => h`<option value="${x}">`)}</datalist></label><label>Version<input name="version" value="${m.version}" placeholder="v1.0"></label><label>Quantities are for<select name="boards">${[...new Set([1, g.boards, 5, 10, 50, 100])].sort((a, b) => a - b).map(b => h`<option value="${b}" ${b === (m.boards ?? g.boards) ? raw("selected") : ""}>${plural(b, "board")}</option>`)}</select></label>`}</div>
     <details ${g.lines.length ? "" : raw("open")}><summary>Which column is which</summary><div class="maps">${Object.entries(FIELD_NAMES).map(([k, t]) => h`<label>${t}<select data-imp="col" data-k="${k}"><option value="">Not in this file</option>${cols.map(([i, c]) => h`<option value="${i}" ${g.columns[k] === i ? raw("selected") : ""}>${c}</option>`)}</select></label>`)}</div></details>
-    <div class="scroll"><table><thead><tr><th></th><th>Part</th><th>Size</th><th>On the board</th><th class="r">Quantity</th></tr></thead><tbody>${g.lines.map(l => h`<tr><td class="g">${raw(glyph(l))}</td><td class="what"><b>${l.name}</b><span>${[l.value !== l.name && l.value, l.mpn !== l.name && l.mpn, l.lcsc].filter(Boolean).join(", ")}</span></td><td>${l.package}</td><td class="soft" style="max-width:240px">${l.refs}</td><td class="r qty">${l.qty}</td></tr>`)}</tbody></table></div>
+    <div class="scroll"><table><thead><tr><th></th><th>Part</th><th>Size</th><th>On the board</th><th class="r">Quantity</th></tr></thead><tbody>${g.lines.map(l => h`<tr><td class="g">${pic(l)}</td><td class="what"><b>${l.name}</b><span>${[l.value !== l.name && l.value, l.mpn !== l.name && l.mpn, l.lcsc].filter(Boolean).join(", ")}</span></td><td>${l.package}</td><td class="soft" style="max-width:240px">${l.refs}</td><td class="r qty">${l.qty}</td></tr>`)}</tbody></table></div>
     ${g.other_currency && h`<p class="tag low" style="white-space:normal;line-height:1.4">Prices in this file are in ${g.other_currency === "$" ? "dollars" : g.other_currency}, and yours are in ${S.settings.currency}, so the prices are left out.</p>`}
     <p>${g.shop && `This looks like an order from ${g.shop}. `}${plural(g.lines.length, "part line")} found.${g.skipped.length ? ` ${plural(g.skipped.length, "row")} left out because there was no part or no quantity: ` + g.skipped.slice(0, 3).map(s => `row ${s.row} "${s.text.slice(0, 40)}"`).join(", ") + (g.skipped.length > 3 ? " and more." : ".") : ""}</p>
     ${m.target === "project" ? h`<p class="soft">Parts you do not have yet are saved as "Not counted". Nothing is added to your stock.</p>` : h`<p class="soft">These quantities are added to what is on the shelf.</p>`}
@@ -515,6 +542,7 @@ const keepImport = () => { const f = $("form[data-form=import]"); if (f && ui.im
 const sideId = () => +side.dataset.id;
 const undoMove = id => id && { move_id: id };
 const DO = {
+  kind: d => { ui.cat = d.kind; ui.show = "all"; ui.find = ""; go("parts"); },
   open: d => go("parts/" + d.id), jump: d => go("parts/" + d.id), project: d => go("projects/" + d.id),
   peek: d => { ui.sidePart = +d.id; render(); },
   "close-side": () => { ui.place = null; ui.sidePart = null; if (route().view === "parts") go("parts"); else render(); },
@@ -568,6 +596,8 @@ const DO = {
   "new-kind": () => kindDialog(), "edit-kind": d => kindDialog(S.kinds.find(k => k.name === d.kind)),
   "delete-kind": async d => { if (await act("delete_kind", { name: d.kind }, `${d.kind} deleted`)) dialog.close(); },
   kicad: kicadDialog, "copy-path": async () => { const i = $("#libpath"); i.select(); try { await navigator.clipboard.writeText(i.value); toast("Copied"); } catch { toast("Press Ctrl+C to copy"); } },
+  "open-folder": () => call("open_folder").catch(e => toast(e.message, null, true)),
+  "change-folder": async () => { try { if (await call("change_folder")) toast("Opening the other inventory"); } catch (e) { toast(e.message, null, true); } },
   backup: () => act("backup", {}, "Backup saved in the data folder"),
   theme: () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; localStorage.setItem("theme", t); render(); },
   close: () => dialog.close(),
@@ -608,12 +638,13 @@ const pickList = (text, action, skip) => h`${text.trim() ? S.parts.filter(p => p
 
 document.addEventListener("click", e => {
   const b = e.target.closest("[data-do]");
-  if (!b || b.disabled || (b.tagName === "TR" && e.target.closest("input,button,a,select") && !e.target.closest("button.name"))) return;
+  if (!b || b.disabled || (/TR|LI/.test(b.tagName) && e.target.closest("input,button,a,select") && !e.target.closest("button.name"))) return;
   DO[b.dataset.do]?.(b.dataset);
 });
 document.addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, d = new FormData(f), id = +f.dataset.id, kind = f.dataset.form;
+  if (kind === "look") { ui.find = $("#homefind").value; ui.cat = ""; ui.show = "all"; return go("parts"); }
   if (kind === "quick") {
     if (!ui.text.trim()) return;
     if (ui.read !== ui.text || !ui.preview) await readQuick();

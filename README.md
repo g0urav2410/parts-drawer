@@ -4,7 +4,7 @@ Know what electronic parts you have, where they are, and what you can build with
 
 For makers, repairers, students and small workshops. It runs on your own computer, works without internet, and needs no account.
 
-![Finding a part lights up its drawer](docs/images/storage.jpg)
+![The home screen: search, your shelf at a glance, what you can build and what is low](docs/images/home.jpg)
 
 ## What it does
 
@@ -12,7 +12,7 @@ For makers, repairers, students and small workshops. It runs on your own compute
 - **No need to count everything.** Mark a part Plenty, Few or None with one tap. Plenty is enough for any build, and Few goes on the buy list. Count exactly only where it matters.
 - **Works from your phone.** Scan a code once, then count and take parts while you stand at the drawers. Labels can carry a code that opens their drawer.
 - **Finds things the way you say them.** `0.1uF`, `100nF` and `104` find the same capacitor. `4k7` finds `4.7k`.
-- **Shows your storage.** Cabinets are drawn drawer by drawer, and boxes and bags have names. One part can be in several places, each with its own amount.
+- **Shows your storage.** Cabinets are drawn drawer by drawer, with the parts lying in them, so you see what is nearly empty. Boxes and bags have names. One part can be in several places, each with its own amount.
 - **Keeps every project's parts list.** See how many you can build, what is short, and take the parts off the shelf in one step.
 - **Writes the buy list.** From the boards you plan and the parts running low.
 - **Remembers.** Every stock change is in the history and can be undone. A backup is made on each day you use it.
@@ -21,9 +21,8 @@ For makers, repairers, students and small workshops. It runs on your own compute
 
 | | |
 |---|---|
-| ![A part and its details](docs/images/part.jpg) | ![A project and what is missing](docs/images/project.jpg) |
-
-<img src="docs/images/phone.jpg" alt="Counting on a phone, one card at a time" width="260">
+| ![Drawers show how full they are](docs/images/storage.jpg) | ![A part and its details](docs/images/part.jpg) |
+| ![A project and what is missing](docs/images/project.jpg) | <img src="docs/images/phone.jpg" alt="Counting on a phone, one card at a time" width="260"> |
 
 ## Try it
 
@@ -39,12 +38,25 @@ The demo has made-up parts and keeps nothing.
 
 ## Use it
 
+As an app with its own window:
+
+```
+pip install -r requirements-app.txt
+python app/desktop.py
+```
+
+Or in your browser, with nothing to install but Python:
+
 | System | Start |
 |---|---|
 | Windows | Double-click `Start Parts Drawer.bat` |
 | macOS, Linux | `sh start.sh` |
 
-It opens at http://localhost:8137. The first time, it asks for your currency and sales tax. To read Excel files as well as CSV, run `pip install openpyxl` once.
+It then opens at http://localhost:8137. To read Excel files as well as CSV, run `pip install openpyxl` once.
+
+The home screen shows the three steps to get going: bring in your lists, say where you keep things, and count.
+
+To make a Windows program that needs no Python, see [CONTRIBUTING.md](CONTRIBUTING.md#the-windows-app).
 
 ## Bringing in what you already have
 
@@ -61,6 +73,15 @@ If a column is read wrongly, pick the right one before saving. Prices in another
 Everything is in the `data` folder: one SQLite file, your attached PDFs and photos, and the backups. Git ignores that folder. Settings can export all parts as a sheet, which any Parts Drawer can read back.
 
 The program listens only to your own computer, until you turn on phone access in Settings. Then it also answers phones on your home network that have scanned your code. That connection is not encrypted, so use it only on a network you trust, and never forward its port to the internet.
+
+## Not tried yet
+
+Tell us how it goes if you try one of these:
+
+- the app window on macOS and Linux (the automatic tests cover the rest of the program there)
+- the KiCad library inside KiCad. It follows KiCad's documented format
+- phone access from a real phone. It was only checked at phone size on a computer
+- real order files from DigiKey and Mouser
 
 ## Not there yet
 

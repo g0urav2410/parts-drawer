@@ -55,12 +55,18 @@ One person or a small workshop, in any country, on Windows, macOS or Linux. Not 
 
 People who gave up on an inventory say the same thing: changing counts by hand is a chore that breaks their work ([EEVblog](https://www.eevblog.com/forum/projects/parts-inventory-system-for-the-lab/), [Arduino Forum](https://forum.arduino.cc/t/inventory-management-of-electronic-components-stock/1292514)). Part-DB users asked for a phone page with labels to scan ([request](https://git.rz.uni-jena.de/vo68rek/Part-DB-symfony/-/issues/99)).
 
+## The app window
+
+`app/desktop.py` opens the same screens in a window with pywebview, which uses the browser engine already in the system. The program behind it is unchanged, so KiCad and phones work the same way. Starting it twice brings the first window forward. If the folder with the inventory is missing, for example on a drive that is not plugged in, it says so and never starts an empty one.
+
 ## Look
 
-- Subject: the steel cabinet of small drawers on a workbench. The cabinet screen is the one bold thing; the rest stays quiet.
-- Colours: bench grey `#E6EAEC`, sheet `#F8FAFA`, ink `#16242E`, cabinet steel `#2B4556`, anti-static-mat teal `#1F6E7A` for actions, Kapton-tape amber for low, red for out.
+- Subject: a circuit board. Solder-mask green, gold pads for the things you press, white silkscreen lettering.
+- Two bold things: the resistor on the home screen, whose bands are your kinds of parts, and the cabinet, whose drawers show how full they are. The rest stays quiet.
+- Every kind of part has one colour, the same on every screen. Colour is never the only sign: there is always a word too.
 - Type: Bahnschrift (the DIN lettering used on engineering labels, already in Windows) for headings, drawer labels and numbers; Segoe UI for reading.
-- Part bodies are drawn to scale, so an 0402 looks smaller than an 0805.
+- Text has a contrast of at least 4.5 to 1, in light and in dark.
+- Part bodies keep their order of size, so an 0402 looks smaller than an 0805.
 
 ## Not in this version
 

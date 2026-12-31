@@ -1,0 +1,42 @@
+name: Windows app
+# Builds the app and its installer, then installs it and opens it to see that it works.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-app.txt pyinstaller
+      - run: python -m PyInstaller packaging/parts-drawer.spec --noconfirm
+      - name: Installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $v = python -c "import sys; sys.path.insert(0, 'app'); import server; print(server.VERSION)"
+          & $iscc "/DVersion=$v" packaging\installer.iss
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install it and open it
+        shell: pwsh
+        run: |
+          $setup = Get-Item dist\*-setup.exe
+          Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/DIR=C:\pd' -Wait
+          $p = Start-Process 'C:\pd\Parts Drawer.exe' -ArgumentList '--demo','--check','C:\check.json' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'It did not open.' }
+          $got = Get-Content C:\check.json | ConvertFrom-Json
+          $got | Format-List
+          if ($got.parts -lt 50 -or -not $got.app) { throw 'It opened, but not as expected.' }
+          Start-Process 'C:\pd\unins000.exe' -ArgumentList '/VERYSILENT' -Wait
+      - uses: actions/upload-artifact@v4
+        with:
+          name: parts-drawer-windows
+          path: dist/*-setup.exe

@@ -2,7 +2,8 @@
 import base64
 import os
 
-EXAMPLES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "examples")
+HERE = os.path.dirname(os.path.abspath(__file__))
+EXAMPLES = next((p for p in (os.path.join(HERE, "examples"), os.path.join(os.path.dirname(HERE), "examples")) if os.path.isdir(p)), "")
 
 # text as typed into "Add parts", keep at least
 STOCK = [

@@ -24,6 +24,7 @@ python -m unittest discover -s tests        # must pass
 | `app/store.py` | The database and every stock rule |
 | `app/kicad.py` | Footprints and symbols from KiCad |
 | `app/server.py` | The local web server |
+| `app/desktop.py` | The same program in a window of its own |
 | `app/web/` | The screens. `qr.js` draws the codes that phones scan |
 
 Please keep to these:
@@ -34,3 +35,14 @@ Please keep to these:
 - No new dependencies without talking first. It should start on any computer that has Python.
 - When the database layout changes, raise `VERSION` in `store.py` and add the step to `_upgrade()`. People's inventories must survive every update.
 - Plain words on screen. Say what happened and what to do next.
+
+## The Windows app
+
+```
+pip install -r requirements-app.txt pyinstaller
+python -m PyInstaller packaging/parts-drawer.spec
+```
+
+The program is then in `dist/Parts Drawer`. `packaging/installer.iss` makes an installer from it with [Inno Setup](https://jrsoftware.org/isinfo.php). GitHub does both by itself for each version tag, then installs and opens the result as a test.
+
+The app keeps a new inventory in the `Parts Drawer` folder in your own user folder. Settings can switch to another one.
