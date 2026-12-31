@@ -24,6 +24,12 @@ For makers, repairers, students and small workshops. It runs on your own compute
 | ![Drawers show how full they are](docs/images/storage.jpg) | ![A part and its details](docs/images/part.jpg) |
 | ![A project and what is missing](docs/images/project.jpg) | <img src="docs/images/phone.jpg" alt="Counting on a phone, one card at a time" width="260"> |
 
+## Get it
+
+**Windows 10 and 11, 64-bit:** [download the installer](https://github.com/g0urav2410/parts-drawer/releases/latest), open it, and you are done. No Python needed. The app is not signed, so Windows may say it does not know the publisher. Choose "More info", then "Run anyway".
+
+**macOS, Linux, or from the source:** follow the steps below.
+
 ## Try it
 
 You need [Python](https://www.python.org/downloads/) 3.11 or newer.
@@ -36,7 +42,7 @@ python app/server.py --demo
 
 The demo has made-up parts and keeps nothing.
 
-## Use it
+## Use it from the source
 
 As an app with its own window:
 
@@ -56,7 +62,7 @@ It then opens at http://localhost:8137. To read Excel files as well as CSV, run 
 
 The home screen shows the three steps to get going: bring in your lists, say where you keep things, and count.
 
-To make a Windows program that needs no Python, see [CONTRIBUTING.md](CONTRIBUTING.md#the-windows-app).
+To build the Windows app yourself, see [CONTRIBUTING.md](CONTRIBUTING.md#the-windows-app).
 
 ## Bringing in what you already have
 
