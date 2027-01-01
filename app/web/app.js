@@ -137,14 +137,36 @@ function viewHome() {
   const todo = steps.findIndex(s => !s[2]);
   put(main, h`${demoNote()}<form class="hello" data-form="look"><h1>What are you looking for?</h1><div class="row"><input id="homefind" class="find" type="search" placeholder="100nF 0603, regulator, blue box" aria-label="Find a part" autocomplete="off"><button class="main">Find</button><button type="button" data-do="quick">Add parts</button></div></form>
     ${S.parts.length > 0 && h`<section class="shelf"><h2>${plural(S.parts.length, "part")}, ${plural(used.length, "kind")}${pieces > 0 && `, ${pieces.toLocaleString()} pieces counted`}</h2><div class="bands">${used.map(([k, n, size, qty]) => { const about = plural(n, "part") + (qty ? `, ${plural(qty.toLocaleString(), "piece")}` : ""); return h`<button data-do="kind" data-kind="${k}" style="${tint(k)};flex-grow:${size.toFixed(2)}" title="${k}: ${about}" aria-label="${k}, ${about}"></button>`; })}</div>
-      <div class="legend">${[...used].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)}"><i></i>${k} <span class="num">${n}</span></button>`)}</div></section>`}
+      <div class="bandnames">${used.map(([k, n, size]) => h`<button data-do="kind" data-kind="${k}" tabindex="-1" aria-hidden="true" style="${tint(k)};flex-grow:${size.toFixed(2)}"><span>${k} <span class="num">${n}</span></span></button>`)}</div>
+      <div class="legend">${[...used].sort((a, b) => b[1] - a[1]).map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)}"><i></i>${k} <span class="num">${n}</span></button>`)}<button class="plain" data-do="all-kinds" hidden></button></div></section>`}
     ${todo >= 0 && h`<section class="panel steps3"><h2>Get it ready</h2><ol>${steps.map(([t, about, done, go], i) => h`<li class="${done ? "done" : i === todo ? "now" : ""}"><span class="mark" aria-hidden="true">${done ? "\u2713" : i + 1}</span><div><b>${t}</b><span>${about}</span></div>${!done && go}</li>`)}</ol></section>`}
     <div class="panels">${boards.length > 0 && h`<section class="panel"><div class="row"><h2>What you can build</h2><a class="push" href="#projects">All projects</a></div><ul>${boards.slice(0, 5).map(j => { const [r, all] = readyOf(j); return h`<li data-do="project" data-id="${j.id}"><span class="made ${j.can_build === 0 ? "zero" : ""}">${j.can_build ?? "Many"}</span><div><button class="name" data-do="project" data-id="${j.id}">${title(j.id)}</button><div class="bar"><i class="have" style="width:${all ? r / all * 100 : 0}%"></i></div><span>${r} of ${all} parts ready${j.plan ? `, planning ${j.plan}` : ""}</span></div></li>`; })}</ul></section>`}
       <section class="panel"><div class="row"><h2>Running low</h2>${S.buy.length > 0 && h`<a class="push" href="#buy">Buy list</a>`}</div>${low.length ? h`<ul>${low.slice(0, 5).map(p => h`<li data-do="open" data-id="${p.id}">${pic(p)}<div><button class="name" data-do="open" data-id="${p.id}">${p.name}</button><span>${p.level === "few" ? "Only a few left" : `${p.qty} left, keep ${p.min_qty}`}</span></div></li>`)}</ul>` : h`<p class="soft">Nothing is low. Set "Keep at least" on a part, or mark it Few, and it shows here.</p>`}</section>
       <section class="panel"><div class="row"><h2>Lately</h2><a class="push" href="#history">History</a></div><ul id="lately"><li class="soft">Nothing yet. Parts you add or take show here.</li></ul></section></div>`);
+  fitNames();
   call("history").then(list => { const el = $("#lately"), seen = new Set(), rows = list.filter(m => !m.undone && !m.undo_of && !(m.build_id && seen.has(m.build_id)) && (!m.build_id || seen.add(m.build_id))).slice(0, 5);
     if (el && rows.length) put(el, h`${rows.map(m => { const p = P.get(m.part_id); return m.build_id ? h`<li><span class="made">${m.boards}</span><div><b>Built ${m.build}</b><span>${when(m.at)}</span></div></li>` : h`<li data-do="open" data-id="${m.part_id}">${p && pic(p)}<div><button class="name" data-do="open" data-id="${m.part_id}">${m.part}</button><span>${m.why}${m.delta && !/^Marked/.test(m.why) ? ` ${Math.abs(m.delta)}` : ""}, ${when(m.at)}</span></div></li>`; })}`); }).catch(() => {});
 }
+
+// A name goes under its band only where it fits. The others are listed below, and a long list is folded
+const LISTED = 10;
+function fitNames() {
+  const box = $(".bandnames");
+  if (!box) return;
+  const left = new Set();
+  for (const b of box.children) {
+    const fits = b.firstElementChild.offsetWidth <= b.clientWidth;
+    b.style.visibility = fits ? "" : "hidden";
+    if (!fits) left.add(b.dataset.kind);
+  }
+  box.style.height = left.size < box.children.length ? "" : 0;
+  const more = $(".legend [data-do=all-kinds]"), fold = !ui.allKinds && left.size > LISTED + 2;
+  let shown = 0;
+  for (const b of $(".legend").querySelectorAll("[data-kind]")) b.hidden = !left.has(b.dataset.kind) || (fold && shown >= LISTED) || !++shown;
+  more.hidden = !fold;
+  more.textContent = `Show ${left.size - LISTED} more`;
+}
+new ResizeObserver(fitNames).observe(main);
 
 /* ---- parts ---- */
 const SHOWS = [["all", "All", () => true], ["have", "On the shelf", p => p.qty > 0 || p.level], ["low", "Low", isLow], ["out", "None left", p => p.counted && !p.qty], ["uncounted", "Not counted", unknown], ["noplace", "No place set", p => (p.qty > 0 || p.level) && !p.place_id]];
@@ -620,6 +642,7 @@ const keepImport = () => { const f = $("form[data-form=import]"); if (f && ui.im
 const sideId = () => +side.dataset.id;
 const undoMove = id => id && { move_id: id };
 const DO = {
+  "all-kinds": () => { ui.allKinds = true; fitNames(); },
   kind: d => { ui.cat = d.kind; ui.show = "all"; ui.find = ""; go("parts"); },
   open: d => { go("parts/" + d.id); lightPart(d.id); }, jump: d => { go("parts/" + d.id); lightPart(d.id); }, project: d => go("projects/" + d.id),
   peek: d => { ui.sidePart = +d.id; render(); lightPart(d.id); },

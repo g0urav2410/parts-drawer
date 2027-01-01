@@ -497,7 +497,9 @@ class Colours(Base):
         for n in range(40):
             self.s.save_kind(f"Kind {n}", words=f"zork{n}")
             self.s.quick_add(f"zork{n} thing")
-        self.assertTrue(all(self.colour(f"Kind {n}") for n in range(40)))
+        got = [self.colour(f"Kind {n}") for n in range(40)]
+        self.assertTrue(all(got))
+        self.assertEqual(max(got.count(c) for c in got), 2)  # repeats are spread out
 
 
 def old_schema(version):

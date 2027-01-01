@@ -73,7 +73,7 @@ People who gave up on an inventory say the same thing: changing counts by hand i
 - Subject: a circuit board. Solder-mask green, gold pads for the things you press, white silkscreen lettering.
 - Two bold things: the resistor on the home screen, whose bands are your kinds of parts, and the cabinet, whose drawers show how full they are. The rest stays quiet.
 - Every kind of part has one colour, the same shade on every screen: the resistor's bands, the part pictures and the drawer labels. There are 32, chosen by calculation to be as far apart as possible. A kind gets its colour with its first part: the free one that differs most from those in use, or another the person picks.
-- The bands are as wide as there is stock: each part counts for something, and more the more pieces there are. A square root keeps one big reel from pushing the rest off. Colour is never the only sign: there is always a word too.
+- The bands are as wide as there is stock: each part counts for something, and more the more pieces there are. A square root keeps one big reel from pushing the rest off. A name sits under its band only where it fits. The others are listed below, and a long list is folded. Colour is never the only sign: there is always a word too.
 - Type: Bahnschrift (the DIN lettering used on engineering labels, already in Windows) for headings, drawer labels and numbers; Segoe UI for reading.
 - Text has a contrast of at least 4.5 to 1, in light and in dark.
 - Part bodies keep their order of size, so an 0402 looks smaller than an 0805.

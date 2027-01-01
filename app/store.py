@@ -236,7 +236,9 @@ class Store:
         free = self.free_colours()
         if colour and colour not in (*free, self.kinds[kind]["colour"]):
             raise Problem("Another kind already has that colour. Pick a free one.")
-        colour = colour or (free or colours.PALETTE)[0]
+        if not colour:  # more kinds than colours: share the ones used least
+            worn = [k["colour"] for k in self.kinds.values()]
+            colour = free[0] if free else min(colours.PALETTE, key=worn.count)
         self.db.execute("UPDATE kind SET colour=? WHERE name=?", (colour, kind))
         self.kinds[kind]["colour"] = colour
 
