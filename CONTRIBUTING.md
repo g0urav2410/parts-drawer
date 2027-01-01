@@ -25,6 +25,8 @@ python -m unittest discover -s tests        # must pass
 | `app/kicad.py` | Footprints and symbols from KiCad |
 | `app/server.py` | The local web server |
 | `app/desktop.py` | The same program in a window of its own |
+| `app/colours.py` | Picks clearly different colours for kinds of parts |
+| `app/lights.py` | Lights in the drawers, through WLED |
 | `app/web/` | The screens. `qr.js` draws the codes that phones scan |
 
 Please keep to these:

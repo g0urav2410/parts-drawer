@@ -1,3 +1,4 @@
+import math
 import os
 import re
 import sqlite3
@@ -6,6 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app"))
+import colours
 import lists as L
 from store import SCHEMA, Problem, Store
 
@@ -448,9 +450,62 @@ class StockSheets(Base):
         self.assertEqual([l["skip"] for l in self.s.state()["projects"][0]["lines"]], [0, 1])
 
 
+class Colours(Base):
+    def colour(self, kind):
+        return next(k["colour"] for k in self.s.state()["kinds"] if k["name"] == kind)
+
+    def test_each_kind_gets_its_own_with_its_first_part(self):
+        self.assertEqual(self.colour("Resistors"), "")
+        for text in ("10k 0603", "100nF 0603", "NE555 timer", "1N4148 diode", "red LED 5mm", "BC547 transistor", "16MHz crystal"):
+            first = self.s.state()["free_colours"][0]
+            self.s.quick_add(text)
+            self.assertNotIn(first, self.s.state()["free_colours"])
+        got = [k["colour"] for k in self.s.state()["kinds"] if k["colour"]]
+        self.assertEqual((len(got), len(set(got))), (7, 7))
+        before = self.colour("Resistors")
+        self.s.quick_add("22k 0603")
+        self.assertEqual(self.colour("Resistors"), before)
+
+    def test_suggestions_are_clearly_different(self):
+        taken = []
+        for _ in range(14):
+            c = colours.suggest(taken)[0]
+            self.assertGreater(min((math.dist(colours.EYE[c], colours.EYE[t]) for t in taken), default=1), 0.1)
+            taken.append(c)
+        self.assertEqual(colours.suggest(colours.PALETTE), [])
+        self.assertEqual(len(set(colours.PALETTE)), 32)
+
+    def test_picking_one(self):
+        pick = self.s.state()["free_colours"][4]
+        self.s.quick_add("10k 0603", colour=pick)
+        self.assertEqual(self.colour("Resistors"), pick)
+        self.s.quick_add("22k 0603", colour=self.s.state()["free_colours"][0])  # only the first part may choose
+        self.assertEqual(self.colour("Resistors"), pick)
+        with self.assertRaises(Problem):
+            self.s.save_kind("Vacuum tubes", colour=pick)
+        self.assertNotIn("Vacuum tubes", self.s.kinds)
+        other = self.s.state()["free_colours"][2]
+        self.s.save_kind("Ohms", old="Resistors", base="Resistors", colour=other)
+        self.assertEqual(self.colour("Ohms"), other)
+        self.s.save_kind("Ohms", old="Ohms", base="Resistors")
+        self.assertEqual(self.colour("Ohms"), other)
+        for bad in ("red", "#123456", "#fff;x"):
+            with self.assertRaises(Problem):
+                self.s.save_kind("Ohms", old="Ohms", base="Resistors", colour=bad)
+
+    def test_more_kinds_than_colours(self):
+        for n in range(40):
+            self.s.save_kind(f"Kind {n}", words=f"zork{n}")
+            self.s.quick_add(f"zork{n} thing")
+        self.assertTrue(all(self.colour(f"Kind {n}") for n in range(40)))
+
+
 def old_schema(version):
     """The tables as an older version made them."""
-    s = re.sub(r"CREATE TABLE IF NOT EXISTS spot\(.*?\);", "", SCHEMA, flags=re.S)
+    s = SCHEMA.replace(", lights TEXT NOT NULL DEFAULT ''", "").replace(", colour TEXT NOT NULL DEFAULT ''", "")
+    if version == 3:
+        return s
+    s = re.sub(r"CREATE TABLE IF NOT EXISTS spot\(.*?\);", "", s, flags=re.S)
     s = s.replace(",\n  level TEXT NOT NULL DEFAULT ''", "").replace(", was_level TEXT NOT NULL DEFAULT '', spots TEXT NOT NULL DEFAULT '{}'", "")
     if version == 1:
         s = re.sub(r"CREATE TABLE IF NOT EXISTS (kind|setting)\(.*?\);", "", s, flags=re.S).replace("price_taxed", "price_gst")
@@ -459,6 +514,25 @@ def old_schema(version):
 
 
 class Upgrade(unittest.TestCase):
+    def test_version_3_database(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "parts.db")
+            db = sqlite3.connect(path)
+            db.executescript(old_schema(3) + "PRAGMA user_version=3;")
+            self.assertNotIn("lights", [c[1] for c in db.execute("PRAGMA table_info(place)")])
+            db.execute("INSERT INTO place(name,kind,rows,cols) VALUES('Cabinet 1','cabinet',2,3)")
+            db.execute("INSERT INTO part(name,qty,counted,created,place_id,slot,level) VALUES('NE555',7,1,'x',1,'B2','')")
+            db.commit()
+            db.close()
+            s = Store(path)
+            got = s.state()
+            self.assertEqual((s.upgraded_from, got["parts"][0]["slot"], got["places"][0]["lights"]), (3, "B2", None))
+            self.assertEqual([bool(k["colour"]) for k in got["kinds"]].count(True), 1)
+            s.set_lights(1, {"host": "x"})
+            self.assertEqual(s.places()[0]["lights"], {"host": "x"})
+            s.db.close()
+            self.assertEqual(len(os.listdir(os.path.join(d, "backups"))), 1)
+
     def test_version_2_database(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "parts.db")

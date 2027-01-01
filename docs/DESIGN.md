@@ -55,6 +55,15 @@ One person or a small workshop, in any country, on Windows, macOS or Linux. Not 
 
 People who gave up on an inventory say the same thing: changing counts by hand is a chore that breaks their work ([EEVblog](https://www.eevblog.com/forum/projects/parts-inventory-system-for-the-lab/), [Arduino Forum](https://forum.arduino.cc/t/inventory-management-of-electronic-components-stock/1292514)). Part-DB users asked for a phone page with labels to scan ([request](https://git.rz.uni-jena.de/vo68rek/Part-DB-symfony/-/issues/99)).
 
+## Lights in the drawers
+
+- Speaks WLED instead of a protocol of its own. WLEDger, InvenTree's locator and Pick-n-Light use WLED too, so people can keep the hardware they have. Their code is not used here.
+- Setting it up asks only what cannot be worked out. Controllers are found by themselves, and the lights per row come from the strip's length.
+- The link between drawer and light is calculated from the corner and the direction, not typed in for each drawer. A test walks through the drawers.
+- Seven colours at most at a time, because more are hard to tell apart on real LEDs. The screen also names the colour in words.
+- Lights go off by themselves, also when the program closes, and the strip gets its former state back.
+- Phones can light a drawer, but cannot see or change the controller's address.
+
 ## The app window
 
 `app/desktop.py` opens the same screens in a window with pywebview, which uses the browser engine already in the system. The program behind it is unchanged, so KiCad and phones work the same way. Starting it twice brings the first window forward. If the folder with the inventory is missing, for example on a drive that is not plugged in, it says so and never starts an empty one.
@@ -63,7 +72,8 @@ People who gave up on an inventory say the same thing: changing counts by hand i
 
 - Subject: a circuit board. Solder-mask green, gold pads for the things you press, white silkscreen lettering.
 - Two bold things: the resistor on the home screen, whose bands are your kinds of parts, and the cabinet, whose drawers show how full they are. The rest stays quiet.
-- Every kind of part has one colour, the same on every screen. Colour is never the only sign: there is always a word too.
+- Every kind of part has one colour, the same shade on every screen: the resistor's bands, the part pictures and the drawer labels. There are 32, chosen by calculation to be as far apart as possible. A kind gets its colour with its first part: the free one that differs most from those in use, or another the person picks.
+- The bands are as wide as there is stock: each part counts for something, and more the more pieces there are. A square root keeps one big reel from pushing the rest off. Colour is never the only sign: there is always a word too.
 - Type: Bahnschrift (the DIN lettering used on engineering labels, already in Windows) for headings, drawer labels and numbers; Segoe UI for reading.
 - Text has a contrast of at least 4.5 to 1, in light and in dark.
 - Part bodies keep their order of size, so an 0402 looks smaller than an 0805.

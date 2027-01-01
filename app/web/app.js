@@ -20,7 +20,7 @@ const taxName = () => +S.settings.tax_percent > 0 ? S.settings.tax_name || "tax"
 const withTax = () => taxName() ? ` with ${taxName()}` : "";
 
 let S = { parts: [], places: [], projects: [], buy: [], kinds: [], bases: [], settings: {} }, P = new Map(), PL = new Map();
-const ui = { find: "", show: "all", cat: "", quick: false, text: "", preview: null, into: null, boards: {}, place: null, old: false, imp: null, countKind: "", skipped: new Set(), counted: 0 };
+const ui = { find: "", show: "all", cat: "", quick: false, text: "", preview: null, into: null, boards: {}, place: null, old: false, imp: null, countKind: "", skipped: new Set(), counted: 0, colour: "" };
 
 async function call(name, body) {
   let r, j;
@@ -68,6 +68,9 @@ const isLow = p => p.level === "few" || (p.counted && p.min_qty > 0 && p.qty < p
 const stateOf = p => p.level || !p.counted ? p.level || "uncounted" : p.qty === 0 ? "out" : isLow(p) ? "low" : "ok";
 const stateTag = p => ({ uncounted: h`<span class="tag">Not counted</span>`, plenty: "", few: h`<span class="tag low">Few left</span>`, out: h`<span class="tag out">None left</span>`, low: h`<span class="tag low">Low, keep ${p.min_qty}</span>`, ok: "" })[stateOf(p)];
 const hay = p => p._hay ??= [p.name, p.value, p.label, p.words, p.package, p.mpn, p.brand, p.lcsc, p.supplier, p.category, p.notes, p.footprint, p.sku, p.tags, ...Object.values(p.specs), where(p), ...p.spots.map(spotName), ...p.uses.map(title)].join(" ").toLowerCase();
+// does this part sit somewhere that can glow?
+const hasLight = (pid, slot) => { const pl = PL.get(pid); return !!pl?.lights && (pl.kind !== "cabinet" || !!slot); };
+const lit = p => hasLight(p.place_id, p.slot) || p.spots.some(s => hasLight(s.place_id, s.slot));
 const title = id => { const j = S.projects.find(x => x.id === id); return j ? `${j.name} ${j.version}`.trim() : ""; };
 function matches(p, text) {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -79,8 +82,11 @@ function matches(p, text) {
 const short = p => p.label ? `${p.label} ${p.package}`.trim() : p.name; // what goes on a drawer label
 const fullPrice = p => p.price == null ? null : p.price_taxed === 0 ? p.price * (1 + S.settings.tax_percent / 100) : p.price;
 const kindGroups = (all = S.kinds) => [...new Set(all.map(k => k.grp))].map(g => [g, all.filter(k => k.grp === g)]);
-// every kind has its own colour, the same one on every screen
-const tint = kind => `--k:var(--k${Math.max(0, S.kinds.findIndex(k => k.name === kind)) % 12})`;
+// every kind has its own colour, the same one on every screen. It gets one with its first part; until then it is plain
+const kindColour = kind => S.kinds.find(k => k.name === kind)?.colour;
+const tint = kind => `--k:${kindColour(kind) || "var(--line)"}`;
+// colours to pick from, the most different one first
+const colourPick = (name, list, chosen) => h`<div class="dots" role="radiogroup" aria-label="Colour">${list.map((c, i) => h`<label style="--k:${c}" title="${i ? "" : "Most different from your other kinds"}"><input type="radio" name="${name}" value="${c}" aria-label="Colour ${i + 1}" ${c === chosen ? raw("checked") : ""}><i></i></label>`)}</div>`;
 // small parts are drawn larger here, but an 0402 still looks smaller than an 0805
 const zoom = p => { const b = BODY[p.package]; return b ? Math.min(1.9, 44 / (b[0] * 7.5), 32 / (b[1] * 7.5)) : 1.15; };
 const pic = p => h`<span class="pic" style="${tint(p.category)};--zoom:${Math.max(1, zoom(p)).toFixed(2)}">${raw(glyph(p))}</span>`;
@@ -117,8 +123,11 @@ function render() {
 }
 
 /* ---- home ---- */
+// how much room a part takes on the resistor: something for being there, and more the more pieces there are.
+// The square root keeps one reel of 5,000 from pushing everything else off
+const bulk = p => 1 + Math.sqrt(p.counted ? p.qty : { plenty: 200, few: 5 }[p.level] || 0) / 3;
 function viewHome() {
-  const counted = S.parts.filter(p => !unknown(p)).length, used = S.kinds.map(k => [k.name, S.parts.filter(p => p.category === k.name).length]).filter(k => k[1]);
+  const counted = S.parts.filter(p => !unknown(p)).length, used = S.kinds.map(k => [k.name, S.parts.filter(p => p.category === k.name)]).filter(k => k[1].length).map(([k, ps]) => [k, ps.length, ps.reduce((t, p) => t + bulk(p), 0), ps.reduce((t, p) => t + p.qty, 0)]), pieces = S.parts.reduce((t, p) => t + p.qty, 0);
   const low = S.parts.filter(p => isLow(p) || (p.counted && !p.qty && p.min_qty)), now = S.projects.filter(j => j.status !== "old");
   const boards = [...now].sort((a, b) => (b.plan > 0) - (a.plan > 0) || (b.can_build ?? 1e9) - (a.can_build ?? 1e9) || b.id - a.id);
   const steps = [
@@ -127,7 +136,7 @@ function viewHome() {
     ["Count what you have", S.parts.length ? `${counted} of ${S.parts.length} done. One tap each: None, Few or Plenty` : "One tap for each part: None, Few or Plenty", S.parts.length > 0 && counted >= S.parts.length * .8, h`<a class="button" href="#count">Start counting</a>`]];
   const todo = steps.findIndex(s => !s[2]);
   put(main, h`${demoNote()}<form class="hello" data-form="look"><h1>What are you looking for?</h1><div class="row"><input id="homefind" class="find" type="search" placeholder="100nF 0603, regulator, blue box" aria-label="Find a part" autocomplete="off"><button class="main">Find</button><button type="button" data-do="quick">Add parts</button></div></form>
-    ${S.parts.length > 0 && h`<section class="shelf"><h2>${plural(S.parts.length, "part")}, ${plural(used.length, "kind")}</h2><div class="bands">${used.map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)};flex-grow:${Math.sqrt(n).toFixed(2)}" title="${k}: ${n}" aria-label="${k}, ${plural(n, "part")}"></button>`)}</div>
+    ${S.parts.length > 0 && h`<section class="shelf"><h2>${plural(S.parts.length, "part")}, ${plural(used.length, "kind")}${pieces > 0 && `, ${pieces.toLocaleString()} pieces counted`}</h2><div class="bands">${used.map(([k, n, size, qty]) => { const about = plural(n, "part") + (qty ? `, ${plural(qty.toLocaleString(), "piece")}` : ""); return h`<button data-do="kind" data-kind="${k}" style="${tint(k)};flex-grow:${size.toFixed(2)}" title="${k}: ${about}" aria-label="${k}, ${about}"></button>`; })}</div>
       <div class="legend">${[...used].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => h`<button data-do="kind" data-kind="${k}" style="${tint(k)}"><i></i>${k} <span class="num">${n}</span></button>`)}</div></section>`}
     ${todo >= 0 && h`<section class="panel steps3"><h2>Get it ready</h2><ol>${steps.map(([t, about, done, go], i) => h`<li class="${done ? "done" : i === todo ? "now" : ""}"><span class="mark" aria-hidden="true">${done ? "\u2713" : i + 1}</span><div><b>${t}</b><span>${about}</span></div>${!done && go}</li>`)}</ol></section>`}
     <div class="panels">${boards.length > 0 && h`<section class="panel"><div class="row"><h2>What you can build</h2><a class="push" href="#projects">All projects</a></div><ul>${boards.slice(0, 5).map(j => { const [r, all] = readyOf(j); return h`<li data-do="project" data-id="${j.id}"><span class="made ${j.can_build === 0 ? "zero" : ""}">${j.can_build ?? "Many"}</span><div><button class="name" data-do="project" data-id="${j.id}">${title(j.id)}</button><div class="bar"><i class="have" style="width:${all ? r / all * 100 : 0}%"></i></div><span>${r} of ${all} parts ready${j.plan ? `, planning ${j.plan}` : ""}</span></div></li>`; })}</ul></section>`}
@@ -155,10 +164,10 @@ function drawList() {
   }
   const base = S.parts.filter(p => matches(p, ui.find) && (!ui.cat || p.category === ui.cat));
   const list = base.filter(SHOWS.find(s => s[0] === ui.show)[2]);
-  const { id } = route();
+  const { id } = route(), glow = ui.find || ui.cat || ui.show !== "all" ? list.filter(lit) : [];
   const groups = S.kinds.map(k => [k.name, list.filter(p => p.category === k.name)]).filter(g => g[1].length);
   put(el, h`<div class="row" style="margin-bottom:10px"><div class="chips">${SHOWS.map(([k, t, f]) => { const n = base.filter(f).length; return (n || k === ui.show || k === "all") && h`<button data-do="show" data-v="${k}" aria-pressed="${k === ui.show}">${t} <span class="num">${n}</span></button>`; })}</div>
-    <select id="cat" class="push" style="width:auto" aria-label="Kind of part"><option value="">Every kind</option>${kindOptions(ui.cat, S.kinds.filter(k => S.parts.some(p => p.category === k.name)))}</select></div>
+    ${glow.length > 0 && h`<button class="push" data-do="light-found">Light up ${glow.length === 1 ? "its drawer" : "these drawers"}</button>`}<select id="cat" class="${glow.length ? "" : "push"}" style="width:auto" aria-label="Kind of part"><option value="">Every kind</option>${kindOptions(ui.cat, S.kinds.filter(k => S.parts.some(p => p.category === k.name)))}</select></div>
     ${list.length ? h`<div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">Size</th><th class="hide-s">Where</th><th class="hide-s"></th><th class="r">On the shelf</th></tr></thead><tbody>
     ${groups.map(([c, ps]) => [h`<tr class="group" style="${tint(c)}"><td colspan="6"><i class="swatch"></i>${c}<span class="num">${ps.length}</span></td></tr>`, ps.map(p => partRow(p, id))])}</tbody></table></div>`
     : h`<div class="sheet empty"><h2>Nothing matches</h2><p>${ui.find ? `No part here matches "${ui.find}".` : "No parts in this group."}</p><div class="row"><button data-do="clear">Show all parts</button>${ui.find && h`<button data-do="quick" data-text="${ui.find}">Add "${ui.find}"</button>`}</div></div>`}`);
@@ -185,11 +194,14 @@ function drawQuick() {
 function drawPreview() {
   const el = $("#qread"), q = ui.preview;
   if (!el) return;
+  const fresh = q && !ui.into && !kindColour(q.category), offer = fresh ? S.free_colours.slice(0, 8) : [];
+  if (!offer.includes(ui.colour)) ui.colour = offer[0] || "";
   if (!q || !ui.text.trim()) return put(el, h`<div class="row" style="margin-top:12px"><span class="soft">Amount as x50 or 50 pcs, or just "plenty" or "few". Place after "in": a drawer like A3, or any box name.</span><button type="button" class="plain push" data-do="quick-close">Close</button></div>`);
   put(el, h`<dl class="read"><div>${raw(glyph(q))}<dd>${q.name || "No name yet"}</dd></div><div><dt>Kind</dt><dd>${q.category}</dd></div>${q.package && h`<div><dt>Size</dt><dd>${q.package}</dd></div>`}
     <div><dt>Amount</dt><dd>${q.qty ?? ({ plenty: "Plenty", few: "Few" }[q.level] || "not counted yet")}</dd></div>${q.place_label && h`<div><dt>Place</dt><dd><span class="slip">${q.place_label}</span>${!q.place_id && " (new)"}</dd></div>`}</dl>
     ${q.matches.length > 0 && h`<div class="pick" role="radiogroup" aria-label="Which part is it?">${q.matches.map(i => P.get(i)).filter(Boolean).map(p => h`<label><input type="radio" name="into" value="${p.id}" ${ui.into === p.id ? raw("checked") : ""}> <span>Add to <b>${p.name}</b> <span class="soft">${[p.package, p.mpn !== p.name && p.mpn].filter(Boolean).join(", ")}</span></span><span class="push num">${unknown(p) ? "not counted" : amount(p)}</span></label>`)}
       <label><input type="radio" name="into" value="" ${ui.into ? "" : raw("checked")}> It is a different part, make a new entry</label></div>`}
+    ${offer.length > 0 && h`<div class="row" style="margin-top:12px"><span>Your first in ${q.category}. Their colour:</span>${colourPick("tint", offer, ui.colour)}</div>`}
     <div class="row" style="margin-top:12px"><button class="main">${ui.into ? (q.qty ? `Add ${q.qty} to it` : q.level ? `Mark it ${q.level}` : "Save place") : "Add part"}</button><button type="button" class="plain" data-do="quick-close">Close</button></div>`);
 }
 let previewTimer, previewRun = 0;
@@ -228,7 +240,7 @@ function showPart(id) {
     <form data-form="stock" data-id="${id}">${p.spots.length > 0 && !p.level && h`<label style="margin-bottom:8px">In<select name="spot"><option value="0">${where(p)} (${homeQty(p)})</option>${p.spots.map(s => h`<option value="${s.id}">${spotName(s)} (${s.qty})</option>`)}</select></label>`}
     <div class="count"><input type="number" min="0" id="amount" inputmode="numeric" placeholder="Amount" aria-label="Amount"><button class="small" value="take" ${p.qty || p.level ? "" : raw("disabled")}>Take</button><button class="small" value="add">Add</button><button class="small" value="count">Set count</button></div></form>
     <div class="rough-pick" role="group" aria-label="Without counting"><span class="soft">Without counting</span>${[["plenty", "Plenty"], ["few", "Few"], ["none", "None"]].map(([m, t]) => h`<button class="small" data-do="rough" data-id="${id}" data-mode="${m}" aria-pressed="${m === p.level || (m === "none" && !!p.counted && !p.qty)}">${t}</button>`)}</div></section>
-  <section><h3>Where it is</h3>${S.places.length ? h`<div class="two"><label>Place<select data-field="place_id" id="f-place"><option value="">Not set</option>${S.places.map(x => h`<option value="${x.id}" ${x.id === p.place_id ? raw("selected") : ""}>${x.name}</option>`)}</select></label>
+  <section><div class="row"><h3>Where it is</h3>${lit(p) && h`<button class="small push" data-do="light" data-id="${id}">Light it up</button>`}</div>${S.places.length ? h`<div class="two"><label>Place<select data-field="place_id" id="f-place"><option value="">Not set</option>${S.places.map(x => h`<option value="${x.id}" ${x.id === p.place_id ? raw("selected") : ""}>${x.name}</option>`)}</select></label>
     ${place?.kind === "cabinet" ? h`<label>Drawer<select data-field="slot" id="f-slot"><option value="">Pick one</option>${slots(place).flat().map(s => h`<option ${s === p.slot ? raw("selected") : ""}>${s}</option>`)}</select></label>` : ""}</div>` : h`<p class="soft">No cabinets or boxes yet. <a href="#storage">Add one in Storage</a></p>`}
     ${p.spots.map(s => h`<div class="row"><span class="slip">${spotName(s)}</span>${p.counted && h`<span class="qty">${s.qty}</span>`}<button class="plain push" data-do="drop-spot" data-id="${s.id}">Not there any more</button></div>`)}
     ${p.place_id && S.places.length > 0 && h`<div><button class="plain" data-do="split">Keep some in another place too</button></div>`}</section>
@@ -288,7 +300,7 @@ function drawRacks() {
   const finding = ui.find.trim() !== "", hit = ps => finding && ps.some(p => matches(p, ui.find));
   const on = (pid, slot) => ui.place && ui.place.id === pid && (ui.place.slot || "") === (slot || "");
   const cabs = S.places.filter(p => p.kind === "cabinet"), boxes = S.places.filter(p => p.kind !== "cabinet");
-  put(el, h`<div class="${finding ? "finding" : ""}">${cabs.map(c => { const loose = inside(c.id, ""); return h`<div class="row"><h2>${c.name}</h2><span class="soft">${plural(inside(c.id).length, "part")}</span><button class="plain push" data-do="edit-place" data-id="${c.id}">Edit</button></div>
+  put(el, h`<div class="${finding ? "finding" : ""}">${cabs.map(c => { const loose = inside(c.id, ""); return h`<div class="row"><h2>${c.name}</h2><span class="soft">${plural(inside(c.id).length, "part")}</span>${!S.phone && h`<button class="plain push" data-do="lights" data-id="${c.id}">${c.lights ? "Lights" : "Add lights"}</button><button class="plain" data-do="edit-place" data-id="${c.id}">Edit</button>`}</div>
     <div class="cabinet"><div class="drawers" style="grid-template-columns:repeat(${c.cols},minmax(0,1fr));min-width:${c.cols * 116}px">${slots(c).flat().map(s => { const ps = inside(c.id, s); return h`<button class="drawer ${ps.length ? "" : "none"} ${ps.some(p => isLow(p) || (p.counted && !p.qty)) ? "low" : ""} ${hit(ps) ? "hit" : ""} ${on(c.id, s) ? "on" : ""}" data-do="drawer" data-id="${c.id}" data-slot="${s}" style="${ps.length ? tint(ps[0].category) : ""}" aria-label="Drawer ${s}, ${ps.length ? ps.map(p => p.name).join(", ") : "empty"}"><span class="slot"><span>${s}</span><span>${ps.length === 1 ? pileText(ps[0], c.id, s) : ps.length ? ps.length + " kinds" : ""}</span></span>${ps.length ? h`<span class="window">${ps.slice(0, 3).map(p => raw(heap(p, pile(p, c.id, s).qty)))}</span><span class="card"><span>${ps.map(short).join(", ")}</span></span>` : h`<span></span>`}</button>`; })}</div></div>
     ${loose.length > 0 && h`<p class="soft" style="margin:-18px 0 26px">${plural(loose.length, "part")} in this cabinet without a drawer: ${loose.map(p => p.name).slice(0, 5).join(", ")}</p>`}`; })}
     ${boxes.length > 0 && h`<h2>Boxes and bags</h2><div class="boxes">${boxes.map(b => { const ps = inside(b.id); return h`<button class="box ${hit(ps) ? "hit" : ""} ${on(b.id) ? "on" : ""}" data-do="drawer" data-id="${b.id}" data-slot=""><h3>${b.name}</h3>${ps.length > 0 && h`<span class="trio">${ps.slice(0, 4).map(pic)}</span>`}<span class="soft">${ps.length ? plural(ps.length, "part") + ": " + ps.slice(0, 3).map(p => p.name).join(", ") + (ps.length > 3 ? " and more" : "") : "Empty"}</span></button>`; })}</div>`}</div>`);
@@ -300,7 +312,7 @@ function showDrawer() {
   side.dataset.id = "";
   put(side, h`<header><h2>${name}</h2><button class="small" data-do="close-side" aria-label="Close details">Close</button><span class="soft">${ps.length ? plural(ps.length, "part") : "Empty"}</span></header>
     <section><ul class="plainlist">${ps.map(p => h`<li style="align-items:center">${pic(p)}<span class="what"><button class="name" data-do="jump" data-id="${p.id}">${p.name}</button><span>${p.package}</span></span><span class="push">${(x => stepper(p, x.qty, x.spot))(pile(p, pl.id, pl.kind === "cabinet" ? slot : null))}</span></li>`)}</ul>
-    <div class="row"><button class="main" data-do="quick" data-text=" in ${name}">Add new parts here</button>${pl.kind !== "cabinet" && h`<button data-do="edit-place" data-id="${pl.id}">Edit box</button>`}</div></section>
+    <div class="row"><button class="main" data-do="quick" data-text=" in ${name}">Add new parts here</button>${hasLight(pl.id, slot) && h`<button data-do="light-drawer" data-id="${pl.id}" data-slot="${slot}">Light it up</button>`}${pl.kind !== "cabinet" && !S.phone && h`<button data-do="edit-place" data-id="${pl.id}">Edit box</button><button data-do="lights" data-id="${pl.id}">${pl.lights ? "Lights" : "Add a light"}</button>`}</div></section>
     <section><h3>Move a part here</h3><input id="movefind" type="search" placeholder="Type its name" autocomplete="off" aria-label="Find the part to move here"><div class="found" id="movelist"></div></section>`);
   side.hidden = false;
 }
@@ -372,7 +384,7 @@ function viewProject(id) {
     <div class="sheet" style="margin-bottom:16px"><div class="facts"><div><span class="big">${j.can_build ?? "Many"}</span>can be built now</div>
       <label>Boards to make<input type="number" min="1" id="boards" value="${n}"></label>
       <div><span class="num" style="font-size:20px;font-weight:600">${cost ? "about " + money(cost) : "No prices yet"}</span><br><span class="soft">${cost ? `parts for ${plural(n, "board")}${withTax()}${noPrice ? `; ${noPrice} without a price` : ""}` : "add them in each part"}</span></div>
-      <div class="row push"><button data-do="plan" data-id="${id}" data-n="${j.plan === n ? 0 : n}">${j.plan === n ? "Stop planning" : j.plan ? `Change plan to ${n}` : "Add missing to buy list"}</button><button class="main" data-do="build" data-id="${id}" data-n="${n}">Build and take parts</button></div></div>
+      <div class="row push">${j.lines.some(l => !l.skip && lit(P.get(l.part_id))) && h`<button data-do="light-project" data-id="${id}">Light up these parts</button>`}<button data-do="plan" data-id="${id}" data-n="${j.plan === n ? 0 : n}">${j.plan === n ? "Stop planning" : j.plan ? `Change plan to ${n}` : "Add missing to buy list"}</button><button class="main" data-do="build" data-id="${id}" data-n="${n}">Build and take parts</button></div></div>
       <div style="padding:0 18px 16px"><div class="bar" role="img" aria-label="${have} ready, ${miss} short, ${unsure} not counted"><i class="have" style="width:${have / count * 100}%"></i><i class="miss" style="width:${miss / count * 100}%"></i><i class="unknown" style="width:${unsure / count * 100}%"></i></div>
       <p style="margin-top:7px">${have} of ${plural(total.size, "part")} ready${miss ? `, ${miss} short` : ""}${unsure ? `, ${unsure} not counted` : ""}</p></div></div>
     <div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">On the board</th><th>Where</th><th class="r">Need</th><th class="r">Have</th><th></th></tr></thead><tbody>${lines.map(l => { const p = P.get(l.part_id), need = needOf(j, l, n), all = needAll(p.id), ready = enough(p, all);
@@ -386,7 +398,7 @@ function viewProject(id) {
 function viewBuy() {
   const items = S.buy.map(b => ({ ...b, p: P.get(b.part_id) })), shops = [...new Set(items.map(b => b.p.supplier))].sort((a, b) => !a - !b || a.localeCompare(b));
   const sum = list => list.reduce((t, b) => t + (fullPrice(b.p) || 0) * b.qty, 0), noPrice = items.filter(b => b.p.price == null).length, check = items.filter(b => b.uncounted).length;
-  put(main, h`<div class="top"><h1>Buy list</h1><span class="push"></span>${items.length > 0 && h`<a class="button" href="/export/buy-list.csv">Export list</a>`}</div>
+  put(main, h`<div class="top"><h1>Buy list</h1><span class="push"></span>${items.some(b => lit(b.p)) && h`<button data-do="light-buy">Light up their drawers</button>`}${items.length > 0 && h`<a class="button" href="/export/buy-list.csv">Export list</a>`}</div>
     ${items.length ? h`<p style="margin-bottom:16px">${plural(items.length, "part")}${sum(items) ? `, about ${money(sum(items))}${withTax()}` : ""}${noPrice ? `, ${noPrice} without a price` : ""}.${check ? ` ${plural(check, "part is", "parts are")} not counted yet, so look in your drawers before paying.` : ""}</p>
     ${shops.map(s => { const list = items.filter(b => b.p.supplier === s); return h`<section style="margin-bottom:24px"><div class="row" style="margin-bottom:8px"><h2>${s || "No shop set"}</h2><span class="soft push">${sum(list) ? "about " + money(sum(list)) : ""}</span></div><div class="sheet"><table><thead><tr><th></th><th>Part</th><th class="hide-s">For</th><th class="r">Buy</th><th class="r hide-s">Cost</th><th class="r">Arrived</th></tr></thead><tbody>
       ${list.map(b => h`<tr><td class="g">${pic(b.p)}</td><td class="what"><button class="name" data-do="jump" data-id="${b.p.id}">${b.p.name}</button><span>${[b.p.package, sub(b.p), b.p.lcsc].filter(Boolean).join(", ")}</span>${b.p.url && h`<a href="${b.p.url}" target="_blank" rel="noopener noreferrer">Shop page</a>`}</td>
@@ -446,6 +458,7 @@ function viewSettings() {
       <h2>KiCad</h2><p class="soft">${S.kicad.found ? `KiCad was found${S.kicad.ready ? `, with ${S.kicad.footprints.toLocaleString()} footprints` : ", its libraries are loading"}.` : "KiCad was not found. That is fine if you do not use it. If you do, give its folder here."}</p>
       <label>Folder with KiCad's own libraries<input name="kicad_share" value="${s.kicad_share}" placeholder="Found by itself"></label>
       <label>Folder with your own KiCad projects, to use the footprints you drew<input name="kicad_projects" value="${s.kicad_projects}" placeholder="Not set"></label>
+      ${S.places.some(p => p.lights) ? h`<h2>Lights in the drawers</h2><label class="inline"><input type="checkbox" name="light_open" value="yes" ${s.light_open === "yes" ? raw("checked") : ""}> Light up a part's drawer when I open the part</label><label>Lights go off after, in seconds<input name="light_seconds" type="number" min="5" max="600" value="${s.light_seconds}"></label>` : h`<h2>Lights in the drawers</h2><p class="soft">With an LED strip and a WLED controller, a drawer can glow when you look for a part. Open <a href="#storage">Storage</a> and choose "Add lights" beside a cabinet.</p>`}
       <div><button class="main">Save settings</button></div></form>
     <section><div class="row" style="margin-bottom:10px"><h2>Kinds of parts</h2><button class="push" data-do="new-kind">Add a kind</button></div>
       <p class="soft" style="margin-bottom:10px">Rename them, choose which details each one keeps, or add your own.</p>
@@ -470,12 +483,13 @@ function kindDialog(k) {
     <div class="two"><label>Looks and works like<select name="base">${S.bases.map(b => h`<option ${b === (k?.base || "Other") ? raw("selected") : ""}>${b}</option>`)}</select></label><label>Letter on circuit boards<input name="ref" maxlength="4" value="${k?.ref || ""}" placeholder="U"></label></div>
     <label>Details to keep, separated by commas<input name="specs" value="${k?.specs.join(", ") || ""}" placeholder="Heater, Socket"></label>
     <label>Words that belong to this kind, separated by commas<input name="words" value="${k?.words || ""}" placeholder="12AX7, ECC83"></label><p class="soft">When you add a part whose name has one of these words, it goes here.</p>
+    <div>Colour<div style="margin-top:6px">${colourPick("colour", [k?.colour, ...S.free_colours].filter(Boolean).slice(0, 11), k?.colour || S.free_colours[0])}</div></div>
     <div class="row"><button class="main">${k ? "Save" : "Add"}</button><button type="button" data-do="close">Cancel</button>${k && h`<button type="button" class="plain danger push" data-do="delete-kind" data-kind="${k.name}">Delete</button>`}</div></form>`);
 }
 
 /* ---- dialogs ---- */
 function openDialog(body, wide) { dialog.className = wide ? "wide" : ""; put(dialog, body); if (!dialog.open) dialog.showModal(); }
-dialog.addEventListener("close", () => { document.body.append(toastEl); ui.imp = null; });
+dialog.addEventListener("close", () => { document.body.append(toastEl); ui.imp = null; walk++; if (ui.glowing) { ui.glowing = false; call("lights_off").catch(() => {}); } });
 const confirmBox = (head, text, yes, data) => openDialog(h`<div class="body"><h2>${head}</h2><p>${text}</p><div class="row"><button class="main" ${raw(Object.entries(data).map(([k, v]) => `data-${k}="${esc(v)}"`).join(" "))}>${yes}</button><button data-do="close">Cancel</button></div></div>`);
 
 function placeDialog(kind, p) {
@@ -483,6 +497,70 @@ function placeDialog(kind, p) {
     <label>Name<input name="name" required value="${p?.name ?? (kind === "cabinet" ? "Cabinet " + (S.places.filter(x => x.kind === "cabinet").length + 1) : "")}" placeholder="${kind === "cabinet" ? "" : "Blue box"}"></label>
     ${kind === "cabinet" && h`<div class="two"><label>Rows of drawers, top to bottom<input name="rows" type="number" min="1" max="26" required value="${p?.rows ?? 6}"></label><label>Drawers in each row<input name="cols" type="number" min="1" max="40" required value="${p?.cols ?? 5}"></label></div><p class="soft">Drawers are named A1, A2, A3 along the top row, then B1 below.</p>`}
     <div class="row"><button class="main">${p ? "Save" : "Add"}</button><button type="button" data-do="close">Cancel</button>${p && h`<button type="button" class="plain danger push" data-do="delete-place" data-id="${p.id}">Delete</button>`}</div></form>`);
+}
+/* ---- lights in the drawers ---- */
+let walk = 0; // goes up when a test must stop
+const pause = ms => new Promise(r => setTimeout(r, ms));
+function lightsDialog(pl) {
+  const c = pl.lights || {}, cab = pl.kind === "cabinet", others = S.places.filter(p => p.lights && p.id !== pl.id);
+  const opt = (v, t, on) => h`<option value="${v}" ${on ? raw("selected") : ""}>${t}</option>`;
+  openDialog(h`<form data-form="lights" data-id="${pl.id}"><h2>Lights for ${pl.name}</h2>
+    <p>${cab ? "Put an LED strip behind the drawers and connect it to a controller that runs WLED. The right drawer then glows when you look for a part." : "Put a light on it, connected to a controller that runs WLED. It then glows when you look for a part that is in it."}</p>
+    <div id="lightsfound"><p class="soft">${c.host ? "" : "Looking for controllers on your network"}</p></div>
+    <label>Controller's address<input name="host" required autocomplete="off" value="${c.host ?? others[0]?.lights.host ?? ""}" placeholder="192.168.1.50"></label>
+    ${cab && h`<div class="two"><label>Strip starts at<select name="corner">${[["top-left", "Top left"], ["top-right", "Top right"], ["bottom-left", "Bottom left"], ["bottom-right", "Bottom right"]].map(([v, t]) => opt(v, t, v === (c.corner || "top-left")))}</select></label>
+      <label>Each next row<select name="zigzag">${opt("yes", "Runs back (zigzag)", c.zigzag ?? true)}${opt("", "Starts same side", c.zigzag === false)}</select></label></div>`}
+    <details ${others.length && !c.host ? raw("open") : ""}><summary>More</summary><div class="form"><div class="two"><label>First light<input name="first" type="number" min="1" value="${c.first ?? nextFree(others, others[0]?.lights.host)}"></label><label>${cab ? "Lights in each row" : "How many lights"}<input name="row" type="number" min="1" value="${c.row ?? ""}" placeholder="Worked out"></label></div>
+      ${cab && h`<label>Unused lights between rows<input name="between" type="number" min="0" value="${c.between ?? 0}"></label>`}<p class="soft">Lights are counted from 1, starting at the controller. Change these only if the test is wrong, or if several cabinets share one strip.</p></div></details>
+    <div id="lighttest" role="status"></div>
+    <div class="row"><button class="main">Save</button><button type="button" data-do="lights-test" data-id="${pl.id}">Test</button><button type="button" data-do="close">Cancel</button>${pl.lights && h`<button type="button" class="plain danger push" data-do="lights-remove" data-id="${pl.id}">Remove lights</button>`}</div></form>`);
+  if (!c.host) lookForLights();
+}
+// where the strip is still free, when several places share one controller
+const nextFree = (others, host) => others.filter(p => p.lights.host === host).reduce((m, p) => { const l = p.lights, rows = p.kind === "cabinet" ? p.rows : 1; return Math.max(m, l.first + rows * l.row + (rows - 1) * l.between); }, 1);
+async function lookForLights() {
+  let got = [];
+  try { got = await call("find_lights"); } catch { /* the address can still be typed */ }
+  const el = $("#lightsfound"), host = $("form[data-form=lights] [name=host]");
+  if (!el) return;
+  if (got.length === 1 && !host.value) host.value = got[0].host;
+  put(el, got.length ? h`<div class="row"><span class="soft">Found</span>${got.map(g => h`<button type="button" class="small" data-do="lights-use" data-host="${g.host}">${g.name}, ${plural(g.count, "light")}</button>`)}</div>` : h`<p class="soft">No controller answered by itself. Type its address, which the WLED app shows.</p>`);
+}
+const lightFields = f => { const d = new FormData(f); return { host: d.get("host"), corner: d.get("corner"), zigzag: !d.has("zigzag") || !!d.get("zigzag"), first: d.get("first"), row: d.get("row"), between: d.get("between") }; };
+async function testLights(pl) {
+  const f = $("form[data-form=lights]"), run = ++walk, say = x => { const el = $("#lighttest"); if (el && run === walk) put(el, x); };
+  if (!f.reportValidity()) return;
+  ui.glowing = true;
+  say(h`<p class="soft">Connecting</p>`);
+  for (const s of pl.kind === "cabinet" ? slots(pl).flat() : [""]) {
+    try {
+      const got = await call("try_lights", { id: pl.id, slot: s, config: lightFields(f) });
+      say(h`<div class="row"><span class="lamp" style="--lamp:#00FF00"></span><span>${s ? h`<b class="big">${s}</b> should glow now` : "It should glow now"}</span><span class="soft push">${got.name}, ${plural(got.count, "light")}</span></div>`);
+    } catch (e) { return say(h`<p class="tag out" style="white-space:normal;line-height:1.4">${e.message}</p>`); }
+    await pause(pl.kind === "cabinet" ? 600 : 3000);
+    if (run !== walk) return;
+  }
+  ui.glowing = false;
+  call("lights_off").catch(() => {});
+  say(h`<p>${pl.kind === "cabinet" ? "Did they glow in order, A1, A2, A3? Then save. If not, change the corner or the rows and test again." : "Did it glow? Then save."}</p>`);
+}
+// opening a part lights its drawer. A controller without power is reported once, not at every click
+function lightPart(id, asked) {
+  const p = P.get(+id);
+  if (!p || !lit(p) || (!asked && S.settings.light_open !== "yes")) return;
+  call("light", { ids: [p.id] }).then(got => { ui.lightsDown = false; if (asked && got.shown.length) toast(`${got.shown[0].where.join(" and ")} is glowing green`); })
+    .catch(e => { if (asked || !ui.lightsDown) toast(e.message, null, true); ui.lightsDown = true; });
+}
+// several parts at once, a colour for each
+async function lightMany(head, ids, need, before = []) {
+  const byPlace = [...new Set(ids)].map(i => P.get(i)).sort((a, b) => where(a).localeCompare(where(b), undefined, { numeric: true })).map(p => p.id);
+  let got;
+  try { got = await call("light", { ids: byPlace, stay: true }); } catch (e) { return toast(e.message, null, true); }
+  ui.glowing = true;
+  ui.many = { head, need, ids: byPlace, before, later: got.later };
+  openDialog(h`<div class="body"><h2>${head}</h2><ul class="lamps">${got.shown.map(x => { const p = P.get(x.id); return h`<li><span class="lamp" style="--lamp:#${x.hex}"></span><span class="what"><b>${p.name}</b><span>${x.colour}, ${x.where.join(" and ")}</span></span>${need?.get(p.id) && h`<span class="qty push">${need.get(p.id)}</span>`}</li>`; })}</ul>
+    ${got.dark.length > 0 && h`<p class="soft">Without a light: ${got.dark.slice(0, 6).map(i => P.get(i).name).join(", ")}${got.dark.length > 6 && ` and ${got.dark.length - 6} more`}</p>`}
+    <div class="row">${got.later.length > 0 && h`<button class="main" data-do="light-next">Next ${got.later.length > 7 ? 7 : got.later.length}</button>`}${before.length > 0 && h`<button data-do="light-back">Back</button>`}<button class="${got.later.length ? "" : "main"}" data-do="close">Done</button>${got.later.length > 0 && h`<span class="soft push">${plural(got.later.length, "more part")}</span>`}</div></div>`);
 }
 function projectDialog(j) {
   openDialog(h`<form data-form="project" data-id="${j.id}"><h2>Edit project</h2><div class="two"><label>Name<input name="name" required value="${j.name}"></label><label>Version<input name="version" value="${j.version}"></label></div>
@@ -543,8 +621,15 @@ const sideId = () => +side.dataset.id;
 const undoMove = id => id && { move_id: id };
 const DO = {
   kind: d => { ui.cat = d.kind; ui.show = "all"; ui.find = ""; go("parts"); },
-  open: d => go("parts/" + d.id), jump: d => go("parts/" + d.id), project: d => go("projects/" + d.id),
-  peek: d => { ui.sidePart = +d.id; render(); },
+  open: d => { go("parts/" + d.id); lightPart(d.id); }, jump: d => { go("parts/" + d.id); lightPart(d.id); }, project: d => go("projects/" + d.id),
+  peek: d => { ui.sidePart = +d.id; render(); lightPart(d.id); },
+  light: d => lightPart(d.id, true), "light-drawer": d => call("light_drawer", { id: +d.id, slot: d.slot }).then(() => toast("It is glowing green")).catch(e => toast(e.message, null, true)),
+  "light-found": () => lightMany("Light up what you found", S.parts.filter(p => matches(p, ui.find) && (!ui.cat || p.category === ui.cat) && SHOWS.find(s => s[0] === ui.show)[2](p) && lit(p)).map(p => p.id)),
+  "light-project": d => { const j = S.projects.find(x => x.id === +d.id), n = ui.boards[j.id] ?? (j.plan || 1), need = new Map(), use = j.lines.filter(l => !l.skip); for (const l of use) need.set(l.part_id, (need.get(l.part_id) || 0) + l.qty * n / j.boards); for (const [k, v] of need) need.set(k, Math.ceil(+v.toFixed(6))); return lightMany(`Parts for ${plural(n, "board")} of ${title(j.id)}`, use.map(l => l.part_id), need); },
+  "light-buy": () => lightMany("Where these parts go", S.buy.map(b => b.part_id), new Map(S.buy.map(b => [b.part_id, b.qty]))),
+  "light-next": () => { const m = ui.many; return lightMany(m.head, m.later, m.need, [...m.before, m.ids]); }, "light-back": () => { const m = ui.many; return lightMany(m.head, m.before.at(-1), m.need, m.before.slice(0, -1)); },
+  lights: d => lightsDialog(PL.get(+d.id)), "lights-test": d => testLights(PL.get(+d.id)), "lights-use": d => { $("form[data-form=lights] [name=host]").value = d.host; },
+  "lights-remove": async d => { if (await act("save_lights", { id: +d.id }, "Lights removed")) dialog.close(); },
   "close-side": () => { ui.place = null; ui.sidePart = null; if (route().view === "parts") go("parts"); else render(); },
   show: d => { ui.show = d.v; drawList(); }, clear: () => { ui.find = ""; ui.cat = ""; ui.show = "all"; viewParts(); },
   quick: d => { ui.quick = true; ui.text = d.text ?? ui.text; if (route().view !== "parts") go("parts"); setTimeout(() => { drawQuick(); const q = $("#qtext"); if (q) { q.focus(); if (d.text?.startsWith(" in ")) q.setSelectionRange(0, 0); } if (ui.text.trim()) readQuick(); main.scrollTop = 0; }, 30); },
@@ -648,7 +733,7 @@ document.addEventListener("submit", async e => {
   if (kind === "quick") {
     if (!ui.text.trim()) return;
     if (ui.read !== ui.text || !ui.preview) await readQuick();
-    const q = ui.preview, got = await act("quick_add", { text: ui.text, into: ui.into });
+    const q = ui.preview, got = await act("quick_add", { text: ui.text, into: ui.into, colour: ui.into ? "" : ui.colour });
     if (!got) return;
     ui.text = ""; ui.preview = null; ui.into = null;
     drawQuick(); $("#qtext")?.focus();
@@ -664,9 +749,10 @@ document.addEventListener("submit", async e => {
     const body = { name: d.get("name") };
     if (f.dataset.kind === "cabinet") { body.rows = d.get("rows"); body.cols = d.get("cols"); }
     if (await act(id ? "edit_place" : "add_place", id ? { id, ...body } : { kind: f.dataset.kind, ...body }, id ? "Saved" : `${body.name} added`)) dialog.close();
-  } else if (kind === "project") { if (await act("edit_project", { id, fields: { name: d.get("name"), version: d.get("version"), notes: d.get("notes"), status: d.get("old") ? "old" : "current" } }, "Saved")) dialog.close(); }
-  else if (kind === "welcome" || kind === "settings") { if (await act("save_settings", { ...Object.fromEntries(d), ready: "yes" }, kind === "settings" && "Settings saved") && kind === "welcome") go("parts"); }
-  else if (kind === "kind") { if (await act("save_kind", { old: f.dataset.old || null, name: d.get("name"), grp: d.get("grp"), base: d.get("base"), ref: d.get("ref"), words: d.get("words"), specs: d.get("specs").split(",") }, "Saved")) dialog.close(); }
+  } else if (kind === "lights") { walk++; if (await act("save_lights", { id, config: lightFields(f) }, `${PL.get(id).name} can glow now`)) dialog.close(); }
+  else if (kind === "project") { if (await act("edit_project", { id, fields: { name: d.get("name"), version: d.get("version"), notes: d.get("notes"), status: d.get("old") ? "old" : "current" } }, "Saved")) dialog.close(); }
+  else if (kind === "welcome" || kind === "settings") { if (await act("save_settings", { ...Object.fromEntries(d), ...(d.has("light_seconds") && { light_open: d.get("light_open") || "no" }), ready: "yes" }, kind === "settings" && "Settings saved") && kind === "welcome") go("parts"); }
+  else if (kind === "kind") { if (await act("save_kind", { old: f.dataset.old || null, name: d.get("name"), grp: d.get("grp"), base: d.get("base"), ref: d.get("ref"), words: d.get("words"), specs: d.get("specs").split(","), colour: d.get("colour") || "" }, "Saved")) dialog.close(); }
   else if (kind === "extra") { if (await act("set_extra", { id, qty: d.get("qty") }, "On the buy list")) dialog.close(); }
   else if (kind === "import") {
     keepImport();
@@ -687,6 +773,7 @@ document.addEventListener("change", e => {
   const t = e.target, d = t.dataset;
   if (t.id === "countkind") { ui.countKind = t.value; viewCount(); }
   else if (t.id === "cat") { ui.cat = t.value; drawList(); }
+  else if (t.name === "tint") ui.colour = t.value;
   else if (t.name === "into") { ui.into = +t.value || null; drawPreview(); $("input[name=into]:checked")?.focus(); }
   else if (t.id === "boards") { ui.boards[route().id] = Math.max(1, Math.floor(+t.value) || 1); render(); }
   else if (t.id === "listfile") { if (t.files[0]) readList(t.files[0]); }

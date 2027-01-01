@@ -10,15 +10,16 @@ import re
 import sqlite3
 import threading
 
+import colours
 import kinds as K
 import values as V
 
-VERSION = 3  # of the database layout
+VERSION = 4  # of the database layout
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS place(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE, kind TEXT NOT NULL DEFAULT 'box',
-  rows INTEGER NOT NULL DEFAULT 0, cols INTEGER NOT NULL DEFAULT 0);
+  rows INTEGER NOT NULL DEFAULT 0, cols INTEGER NOT NULL DEFAULT 0, lights TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS part(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'Other', value TEXT NOT NULL DEFAULT '',
   kind TEXT, num REAL, volts REAL, package TEXT NOT NULL DEFAULT '', mpn TEXT NOT NULL DEFAULT '', brand TEXT NOT NULL DEFAULT '',
@@ -38,7 +39,7 @@ CREATE TABLE IF NOT EXISTS spot(
   UNIQUE(part_id, place_id, slot));
 CREATE TABLE IF NOT EXISTS kind(
   name TEXT PRIMARY KEY COLLATE NOCASE, grp TEXT NOT NULL, base TEXT NOT NULL, ref TEXT NOT NULL DEFAULT '',
-  specs TEXT NOT NULL DEFAULT '[]', words TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL);
+  specs TEXT NOT NULL DEFAULT '[]', words TEXT NOT NULL DEFAULT '', sort INTEGER NOT NULL, colour TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS setting(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS project(
   id INTEGER PRIMARY KEY, name TEXT NOT NULL, version TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'current',
@@ -62,7 +63,8 @@ CREATE INDEX IF NOT EXISTS move_part ON move(part_id);
 
 PART_FIELDS = {"name", "category", "value", "package", "mpn", "brand", "lcsc", "supplier", "url", "datasheet", "footprint",
                "symbol", "price", "price_taxed", "min_qty", "notes", "place_id", "slot", "sku", "tags", "specs"}
-SETTINGS = {"currency": "", "tax_name": "", "tax_percent": "0", "kicad_share": "", "kicad_projects": "", "ready": ""}
+SETTINGS = {"currency": "", "tax_name": "", "tax_percent": "0", "kicad_share": "", "kicad_projects": "", "ready": "",
+            "light_seconds": "20", "light_open": "yes"}
 PRIVATE = {"phone_on": "", "phone_key": ""}  # kept with the settings but never sent to a screen
 
 
@@ -135,6 +137,8 @@ class Store:
             self._load_kinds()
             for q in self.rows("SELECT * FROM part"):
                 self.db.execute("UPDATE part SET specs=? WHERE id=?", (json.dumps(self._details(q)), q["id"]))
+        for r in self.rows("SELECT category FROM part GROUP BY category ORDER BY COUNT(*) DESC, category"):
+            self._give_colour(r["category"])  # the fullest kinds choose first
         self.db.commit()
 
     def _upgrade(self):
@@ -163,6 +167,10 @@ class Store:
             self.db.execute("ALTER TABLE part ADD COLUMN level TEXT NOT NULL DEFAULT ''")
             self.db.execute("ALTER TABLE move ADD COLUMN was_level TEXT NOT NULL DEFAULT ''")
             self.db.execute("ALTER TABLE move ADD COLUMN spots TEXT NOT NULL DEFAULT '{}'")
+        if found < 4:
+            self.db.execute("ALTER TABLE place ADD COLUMN lights TEXT NOT NULL DEFAULT ''")
+            if found > 1:  # version 1 had no table of kinds
+                self.db.execute("ALTER TABLE kind ADD COLUMN colour TEXT NOT NULL DEFAULT ''")
         self.db.commit()
         return found
 
@@ -189,6 +197,8 @@ class Store:
                     raise ValueError
             except ValueError:
                 raise Problem("The tax must be a number from 0 to 100.")
+        if "light_seconds" in f and not 5 <= whole(f["light_seconds"], "The time") <= 600:
+            raise Problem("The lights can stay on from 5 to 600 seconds.")
         with self.tx():
             self.db.executemany("INSERT INTO setting VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", list(f.items()))
 
@@ -216,7 +226,21 @@ class Store:
         return next((n for n, k in self.kinds.items() if k["base"] == guess), None) or \
             next((n for n, k in self.kinds.items() if k["base"] == "Other"), next(iter(self.kinds)))
 
-    def save_kind(self, name, old=None, grp="", base="Other", ref="", specs=(), words=""):
+    def free_colours(self):
+        return colours.suggest([k["colour"] for k in self.kinds.values()])
+
+    def _give_colour(self, kind, colour=""):
+        """A kind gets its colour with its first part, and keeps it."""
+        if kind not in self.kinds or (self.kinds[kind]["colour"] and not colour):
+            return
+        free = self.free_colours()
+        if colour and colour not in (*free, self.kinds[kind]["colour"]):
+            raise Problem("Another kind already has that colour. Pick a free one.")
+        colour = colour or (free or colours.PALETTE)[0]
+        self.db.execute("UPDATE kind SET colour=? WHERE name=?", (colour, kind))
+        self.kinds[kind]["colour"] = colour
+
+    def save_kind(self, name, old=None, grp="", base="Other", ref="", specs=(), words="", colour=""):
         name, grp = " ".join(str(name or "").split()), " ".join(str(grp or "").split()) or "My kinds"
         if not name:
             raise Problem("Give the kind a name, for example Vacuum tubes.")
@@ -238,6 +262,8 @@ class Store:
                 sort = max(last) + 1 if last else max(k["sort"] for k in self.kinds.values()) + 10
                 self.db.execute("INSERT INTO kind(name,grp,base,ref,specs,words,sort) VALUES(?,?,?,?,?,?,?)", (name, grp, base, ref.upper(), specs, words, sort))
             self._load_kinds()
+            if colour:
+                self._give_colour(name, colour)
 
     def delete_kind(self, name):
         with self.tx():
@@ -302,6 +328,16 @@ class Store:
                         raise Problem(f"Drawer {part['slot']} still holds {part['name']}. Move it first.")
             self.db.execute("UPDATE place SET name=?,rows=?,cols=? WHERE id=?", (name, rows, cols, id))
 
+    def places(self):
+        """Every place, with its light settings or None."""
+        return [{**p, "lights": json.loads(p["lights"]) if p["lights"] else None}
+                for p in self.rows("SELECT * FROM place ORDER BY kind DESC, name COLLATE NOCASE")]
+
+    def set_lights(self, id, config):
+        with self.tx():
+            self.one("place", id, "place")
+            self.db.execute("UPDATE place SET lights=? WHERE id=?", (json.dumps(config) if config else "", id))
+
     def delete_place(self, id):
         with self.tx():
             p = self.one("place", id, "place")
@@ -354,6 +390,7 @@ class Store:
         if not f["name"]:
             raise Problem("Give the part a name.")
         f["category"] = self.kind_for(f["name"], given=f.get("category") or "")
+        self._give_colour(f["category"])
         f["specs"] = json.dumps(self._details(f))
         for k in ("url", "datasheet"):
             f[k] = web_link(f.get(k))
@@ -453,6 +490,7 @@ class Store:
                 elif k == "category":
                     if v not in self.kinds:
                         raise Problem("Pick a category from the list.")
+                    self._give_colour(v)
                 elif k == "specs":
                     f[k] = json.dumps({str(a).strip(): str(b).strip() for a, b in {**json.loads(old["specs"]), **v}.items() if str(b).strip()})
                 elif k == "tags":
@@ -652,11 +690,14 @@ class Store:
         q["matches"], q["sure"] = [i for i, _ in found], bool(found and found[0][1] >= 2)
         return q
 
-    def quick_add(self, text, into=None):
-        """Save a quick-add line: onto a part already known (into), or as a new part."""
+    def quick_add(self, text, into=None, colour=""):
+        """Save a quick-add line: onto a part already known (into), or as a new part.
+        colour is the one picked for a kind that had no parts until now."""
         with self.tx():
             q = self.quick_preview(text)
             if not into:
+                if colour and q["category"] in self.kinds and not self.kinds[q["category"]]["colour"]:
+                    self._give_colour(q["category"], colour)
                 id_ = self.add_part(name=q["name"], category=q["category"], package=q["package"], value=q["value"],
                                     mpn=V.mpn_in(q["name"]), qty=q["qty"], place=q["place"])
                 if q["level"]:
@@ -751,6 +792,7 @@ class Store:
             if V.norm_mpn(p["name"]) == V.norm_mpn(p["mpn"]) and p["mpn"] and V.norm_mpn(name) != V.norm_mpn(p["mpn"]):
                 fill["name"] = name
                 fill["category"] = l["category"] if self.base(p["category"]) == "Other" else p["category"]
+                self._give_colour(fill["category"])
             if fill:
                 merged = self._derived({**p, **fill})
                 fill.update({k: merged[k] for k in ("kind", "num", "volts")})
@@ -958,8 +1000,8 @@ class Store:
             for p in projects:
                 p["lines"] = lines.get(p["id"], [])
                 p["can_build"] = self.can_build(p["id"])
-            return {"parts": parts, "places": self.rows("SELECT * FROM place ORDER BY kind DESC, name COLLATE NOCASE"),
-                    "projects": projects, "buy": self.buy_list(), "kinds": list(self.kinds.values()), "bases": K.BASES, "settings": self.settings()}
+            return {"parts": parts, "places": self.places(),
+                    "projects": projects, "buy": self.buy_list(), "kinds": list(self.kinds.values()), "free_colours": self.free_colours(), "bases": K.BASES, "settings": self.settings()}
 
     def history(self, part_id=None, limit=300):
         with self.lock:
@@ -1037,6 +1079,10 @@ class _Tx:
     def __exit__(self, kind, *_):
         try:
             if self.outer:
-                self.s.db.rollback() if kind else self.s.db.commit()
+                if kind:
+                    self.s.db.rollback()
+                    self.s._load_kinds()  # names and colours may have changed before it went wrong
+                else:
+                    self.s.db.commit()
         finally:
             self.s.lock.release()

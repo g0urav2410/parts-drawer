@@ -13,9 +13,11 @@ For makers, repairers, students and small workshops. It runs on your own compute
 - **Works from your phone.** Scan a code once, then count and take parts while you stand at the drawers. Labels can carry a code that opens their drawer.
 - **Finds things the way you say them.** `0.1uF`, `100nF` and `104` find the same capacitor. `4k7` finds `4.7k`.
 - **Shows your storage.** Cabinets are drawn drawer by drawer, with the parts lying in them, so you see what is nearly empty. Boxes and bags have names. One part can be in several places, each with its own amount.
+- **Lights up the drawer.** With an LED strip and a [WLED](https://kno.wled.ge) controller, the right drawer glows when you look for a part. For a project, each part has its own colour. [How to set it up](docs/LIGHTS.md).
 - **Keeps every project's parts list.** See how many you can build, what is short, and take the parts off the shelf in one step.
 - **Writes the buy list.** From the boards you plan and the parts running low.
 - **Remembers.** Every stock change is in the history and can be undone. A backup is made on each day you use it.
+- **Shows your shelf at a glance.** The home screen draws a resistor whose bands are your kinds of parts, as wide as the stock you have. Each kind has its own colour everywhere.
 - **Fits your workshop.** 29 kinds of parts, from resistors to screws. Rename them, choose which details each keeps, or add your own.
 - **Works with KiCad.** Parts carry a footprint, symbol and datasheet, and your shelf can appear as a library inside KiCad.
 
@@ -86,6 +88,7 @@ Tell us how it goes if you try one of these:
 
 - the app window on macOS and Linux (the automatic tests cover the rest of the program there)
 - the KiCad library inside KiCad. It follows KiCad's documented format
+- lights in the drawers on a real LED strip. They were only tested with a pretend WLED controller
 - phone access from a real phone. It was only checked at phone size on a computer
 - real order files from DigiKey and Mouser
 

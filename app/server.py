@@ -18,17 +18,18 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import kicad
+import lights
 import lists
 from store import Problem, Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 PORT = 8137
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 KICAD_TOKEN = "parts-drawer"
 # What a paired phone may do. Settings, files on this computer, deleting and joining stay at the computer.
 PHONE_MAY = {"state", "history", "stock", "count_up", "split", "drop_spot", "undo", "quick_preview", "quick_add", "edit_part", "add_place", "receive",
-             "set_extra", "plan", "build", "edit_line", "footprint", "search_library"}
+             "set_extra", "plan", "build", "edit_line", "footprint", "search_library", "light", "light_drawer", "lights_off"}
 MAX_BODY = 40 * 1024 * 1024
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript", ".svg": "image/svg+xml", ".pdf": "application/pdf",
          ".jpg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".csv": "text/csv", ".kicad_httplib": "application/json"}
@@ -52,6 +53,7 @@ class App:
     phone_poll = 0.5
     def __init__(self, data, port=PORT, use_kicad=True, demo=False):
         self.data, self.port, self.use_kicad, self.demo = data, port, use_kicad, demo
+        self.lights = lights.Lights()
         self.files = os.path.join(data, "files")
         self.backups = os.path.join(data, "backups")
         os.makedirs(self.files, exist_ok=True)
@@ -84,6 +86,8 @@ class App:
         s = self.do_state()
         s["phone"], s["window"], s["data_folder"], s["kicad"]["file"] = True, False, "", ""
         s["settings"] = {k: v for k, v in s["settings"].items() if not k.startswith("kicad_")}
+        for p in s["places"]:
+            p["lights"] = bool(p["lights"])
         return s
 
     # ---- phones ----------------------------------------------------------
@@ -122,6 +126,60 @@ class App:
         if not self.phone_server:
             return {"on": False}
         return {"on": True, "address": f"http://{where}:{self.port + 1}" if where else "", "key": self.store.private("phone_key")}
+
+    # ---- lights in the drawers -------------------------------------------
+    def do_light(self, ids, stay=False):
+        """Light the drawers of these parts, each in its own colour. stay: until told otherwise, for working through a list."""
+        s = self.store.state()
+        wanted, shown, later, dark = lights.plan({p["id"]: p for p in s["parts"]}, {p["id"]: p for p in s["places"]}, ids)
+        if wanted:
+            self.lights.show(wanted, 900 if stay else int(s["settings"]["light_seconds"]))
+        return {"shown": shown, "later": later, "dark": dark}
+
+    def _place(self, id):
+        place = next((p for p in self.store.places() if p["id"] == id), None)
+        if not place:
+            raise Problem("That place no longer exists. Refresh the page.")
+        return place
+
+    def do_light_drawer(self, id, slot=""):
+        place = self._place(id)
+        leds = lights.numbers(place["lights"], place, slot) if place["lights"] else []
+        if not leds:
+            raise Problem("This place has no light yet.")
+        self.lights.show({place["lights"]["host"]: dict.fromkeys(leds, lights.COLOURS[0][1])}, int(self.store.settings()["light_seconds"]))
+
+    def do_lights_off(self):
+        self.lights.off()
+
+    def do_find_lights(self):
+        return lights.find()
+
+    def _lights_for(self, place, config):
+        """Fill in what can be worked out from the controller, and check that the strip is long enough."""
+        config = lights.clean(config, place)
+        found = self.lights.before.get(config["host"]) or lights.look(config["host"])
+        if config["row"] is None:
+            rows, cols = (place["rows"], place["cols"]) if place["kind"] == "cabinet" else (1, 1)
+            alone = not any(p["lights"] and p["lights"]["host"] == config["host"] for p in self.store.places() if p["id"] != place["id"])
+            fits, rest = divmod(found["count"], rows)
+            whole_strip = place["kind"] == "cabinet" and alone and config["first"] == 1 and not config["between"]
+            config["row"] = fits if whole_strip and not rest and fits >= cols else cols
+        if lights.used(config, place) > found["count"]:
+            raise Problem(f"{place['name']} needs {lights.used(config, place)} lights, but {found['name']} has {found['count']}. "
+                          "Set the strip's length in WLED, or change the numbers under More.")
+        return config, found
+
+    def do_try_lights(self, id, config, slot=""):
+        """Light one drawer with settings that are not saved yet."""
+        place = self._place(id)
+        config, found = self._lights_for(place, config)
+        self.lights.show({config["host"]: dict.fromkeys(lights.numbers(config, place, slot), lights.COLOURS[0][1])}, 15)
+        return {"name": found["name"], "count": found["count"], "row": config["row"]}
+
+    def do_save_lights(self, id, config=None):
+        self.lights.off()
+        self.store.set_lights(id, self._lights_for(self._place(id), config)[0] if config else None)
 
     # ---- only when it runs as an app -------------------------------------
     def do_show_window(self):
@@ -168,8 +226,8 @@ class App:
     def do_quick_preview(self, text):
         return self.store.quick_preview(text)
 
-    def do_quick_add(self, text, into=None):
-        return self.store.quick_add(text, into)
+    def do_quick_add(self, text, into=None, colour=""):
+        return self.store.quick_add(text, into, colour)
 
     def do_add_part(self, **f):
         return self.store.add_part(**f)
@@ -550,6 +608,7 @@ def start(data, port, demo=False):
 def stop(server, app):
     server.server_close()
     app.close_phone_door()
+    app.lights.off()
     app.store.db.close()
 
 
