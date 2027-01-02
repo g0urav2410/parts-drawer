@@ -19,6 +19,7 @@ For makers, repairers, students and small workshops. It runs on your own compute
 - **Remembers.** Every stock change is in the history and can be undone. A backup is made on each day you use it.
 - **Shows your shelf at a glance.** The home screen draws a resistor whose bands are your kinds of parts, as wide as the stock you have. Each kind has its own colour everywhere.
 - **Fits your workshop.** 29 kinds of parts, from resistors to screws. Rename them, choose which details each keeps, or add your own.
+- **The same on all your computers.** Share your inventory through Google Drive, OneDrive, Dropbox or any folder that is kept in step. It is a backup away from your computer, too. [How to set it up](docs/SYNC.md).
 - **Works with KiCad.** Parts carry a footprint, symbol and datasheet, and your shelf can appear as a library inside KiCad.
 
 | | |
@@ -80,6 +81,8 @@ If a column is read wrongly, pick the right one before saving. Prices in another
 
 Everything is in the `data` folder: one SQLite file, your attached PDFs and photos, and the backups. Git ignores that folder. Settings can export all parts as a sheet, which any Parts Drawer can read back.
 
+To use the same inventory on several computers, turn that on in Settings. Your parts lists and datasheets then also go to the cloud folder you picked. [The guide](docs/SYNC.md) says what is in it. Do not put the `data` folder itself into a cloud folder.
+
 The program listens only to your own computer, until you turn on phone access in Settings. Then it also answers phones on your home network that have scanned your code. That connection is not encrypted, so use it only on a network you trust, and never forward its port to the internet.
 
 ## Not tried yet
@@ -89,6 +92,7 @@ Tell us how it goes if you try one of these:
 - the app window on macOS and Linux (the automatic tests cover the rest of the program there)
 - the KiCad library inside KiCad. It follows KiCad's documented format
 - lights in the drawers on a real LED strip. They were only tested with a pretend WLED controller
+- sharing between two real computers. It was tried with Google Drive on one computer that played both, and with many made-up cases. OneDrive and Dropbox were not tried
 - phone access from a real phone. It was only checked at phone size on a computer
 - real order files from DigiKey and Mouser
 

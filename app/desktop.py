@@ -69,10 +69,13 @@ class Window:
         else:
             subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path])
 
-    def change_folder(self, now):
+    def pick_folder(self, start):
         import webview
-        got = self.view.create_file_dialog(webview.FileDialog.FOLDER, directory=now)
-        folder = os.path.abspath(got[0] if isinstance(got, (list, tuple)) else got) if got else ""
+        got = self.view.create_file_dialog(webview.FileDialog.FOLDER, directory=start)
+        return os.path.abspath(got[0] if isinstance(got, (list, tuple)) else got) if got else ""
+
+    def change_folder(self, now):
+        folder = self.pick_folder(now)
         if not folder or os.path.normcase(folder) == os.path.normcase(os.path.abspath(now)):
             return False
         inner = os.path.join(folder, "data")  # they picked the program's folder, not the data in it

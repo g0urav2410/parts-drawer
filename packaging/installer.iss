@@ -1,5 +1,5 @@
 ; Inno Setup recipe for the Windows installer. Needs dist\Parts Drawer from PyInstaller first.
-; ISCC /DVersion=1.2.0 packaging\installer.iss
+; ISCC /DVersion=1.4.0 packaging\installer.iss
 #ifndef Version
   #define Version "0.0.0"
 #endif

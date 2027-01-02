@@ -28,8 +28,8 @@ One person or a small workshop, in any country, on Windows, macOS or Linux. Not 
 ## How it is made
 
 - Python standard library and SQLite. `openpyxl` only for reading Excel files.
-- Runs on the person's own computer. No account, nothing sent out.
-- `app/values.py` understands values, `app/kinds.py` lists the starting kinds, `app/lists.py` reads files, `app/store.py` holds all stock rules, `app/server.py` serves it, `app/web/` is the screen.
+- Runs on the person's own computer. No account, and nothing is sent out unless the person shares the inventory through a cloud folder.
+- `app/values.py` understands values, `app/kinds.py` lists the starting kinds, `app/lists.py` reads files, `app/store.py` holds all stock rules, `app/sync.py` shares it between computers, `app/server.py` serves it, `app/web/` is the screen.
 - All data is in `data/`. A dated backup is made on each day's first start, and the last 30 are kept. One more is made before any upgrade of the database.
 
 ## Rules
@@ -64,6 +64,25 @@ People who gave up on an inventory say the same thing: changing counts by hand i
 - Lights go off by themselves, also when the program closes, and the strip gets its former state back.
 - Phones can light a drawer, but cannot see or change the controller's address.
 
+## The same inventory on several computers
+
+Ways considered:
+
+- **The live database in a cloud folder.** Nothing to build, but cloud apps ignore the locks of a database and can copy it half written.
+- **Signing in to Google.** Works without the Drive app, but for one service only, and the project would have to register and look after an access to Google.
+- **Whole copies through any folder that is kept in step (chosen).** Works with every cloud service and with Syncthing, without an account or a key in this program.
+
+How it works:
+
+- Each computer writes only its own file, so two computers never write the same one. Files are written beside the old one and then swapped.
+- Each copy says which copies of the other computers it already includes (a version vector). A copy with nothing new is ignored. One that adds to ours is taken over, after a local backup. If both sides changed, the person is asked. Clocks play no part in this.
+- Two inventories are never merged by themselves. Adding up stock counts from two sides would give numbers that nobody counted.
+- Two copies with the same content are equal, whoever wrote them. Footprints that the program suggests by itself do not count as a change.
+- The phone key and the KiCad folders are removed from the copy before it leaves the computer.
+- A copy is checked before it is used: its checksum, its structure, and that it holds no code that would run by itself.
+- While an inventory is exchanged, no request is being answered. A screen that still shows the old one is told to look again before it can change anything.
+- If the cloud folder is gone, it is not made again by itself, because the cloud app may simply not be running.
+
 ## The app window
 
 `app/desktop.py` opens the same screens in a window with pywebview, which uses the browser engine already in the system. The program behind it is unchanged, so KiCad and phones work the same way. Starting it twice brings the first window forward. If the folder with the inventory is missing, for example on a drive that is not plugged in, it says so and never starts an empty one.
@@ -80,4 +99,4 @@ People who gave up on an inventory say the same thing: changing counts by hand i
 
 ## Not in this version
 
-Shop barcode scanning, access from outside the home network, live supplier prices, other languages.
+Shop barcode scanning, two people changing the inventory at the same moment, access from outside the home network, live supplier prices, other languages.

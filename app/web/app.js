@@ -22,12 +22,16 @@ const withTax = () => taxName() ? ` with ${taxName()}` : "";
 let S = { parts: [], places: [], projects: [], buy: [], kinds: [], bases: [], settings: {} }, P = new Map(), PL = new Map();
 const ui = { find: "", show: "all", cat: "", quick: false, text: "", preview: null, into: null, boards: {}, place: null, old: false, imp: null, countKind: "", skipped: new Set(), counted: 0, colour: "" };
 
+// the program refuses what an old screen asks for, after another computer's inventory was taken over
+const asking = () => ({ "X-Parts-Drawer": "1", ...(S.stamp != null && { "X-Inventory": S.stamp }) });
+async function showNew() { if (!ui.imp) dialog.close(); await load(); render(); }
 async function call(name, body) {
   let r, j;
   try {
-    r = await fetch("/api/" + name, { method: "POST", headers: { "X-Parts-Drawer": "1" }, body: JSON.stringify(body || {}) });
+    r = await fetch("/api/" + name, { method: "POST", headers: asking(), body: JSON.stringify(body || {}) });
     j = await r.json();
   } catch { throw new Error("Parts Drawer is not running. Start it again, then refresh this page."); }
+  if (r.status === 409) await showNew();
   if (!r.ok) throw new Error(j.error);
   return j.ok;
 }
@@ -110,7 +114,7 @@ function render() {
   document.body.classList.remove("first");
   put($("#rail"), h`<div class="brand">Parts Drawer</div>
     ${nav.map(([k, t, n]) => h`<a href="#${k}" ${k === view ? raw('aria-current="page"') : ""}><span>${raw(icon(k))}${t}</span><span class="num">${n || ""}</span></a>`)}
-    <div class="foot"><button data-do="kicad">Use in KiCad</button><button data-do="theme">${document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"} screen</button></div>`);
+    <div class="foot"><a href="#settings" id="syncfoot" hidden></a><button data-do="kicad">Use in KiCad</button><button data-do="theme">${document.documentElement.dataset.theme === "dark" ? "Light" : "Dark"} screen</button></div>`);
   const keep = document.activeElement?.id, pos = document.activeElement?.selectionStart;
   ({ home: viewHome, parts: viewParts, storage: viewStorage, count: viewCount, projects: id ? viewProject : viewProjects, buy: viewBuy, history: viewHistory, settings: viewSettings }[view] || viewHome)(id);
   if (view === "parts" && id && P.has(id)) showPart(id);
@@ -118,6 +122,7 @@ function render() {
   else if (view === "projects" && ui.sidePart && P.has(ui.sidePart)) showPart(ui.sidePart);
   else side.hidden = true;
   if (view !== "projects") ui.sidePart = null;
+  drawNotice();
   if (keep) { const el = document.getElementById(keep); if (el && el !== document.activeElement) { el.focus(); try { el.setSelectionRange(pos, pos); } catch { /* number boxes have no cursor position */ } } }
   document.title = ({ home: "Home", parts: "Parts", storage: "Storage", count: "Count", projects: "Projects", buy: "Buy list", history: "History", settings: "Settings" }[view] || "Home") + " | Parts Drawer";
 }
@@ -448,6 +453,89 @@ async function viewHistory() {
     return h`<tr><td class="soft">${when(m.at)}</td><td class="what"><button class="name" data-do="jump" data-id="${m.part_id}">${m.part}</button><span>${m.why}${m.note && ", " + m.note}</span></td><td class="r qty">${/^Marked/.test(m.why) ? "" : (m.delta > 0 ? "+" : "") + m.delta}</td><td class="r num">${{ "Marked plenty": "Plenty", "Marked few": "Few" }[m.why] ?? m.after}</td><td class="r">${m.undone ? h`<span class="soft">Undone</span>` : !m.undo_of && h`<button class="small" data-do="undo" data-move="${m.id}">Undo</button>`}</td></tr>`; })}</tbody></table></div>`);
 }
 
+/* ---- the same inventory on several computers ---- */
+let Y = { on: false };
+const LEFT = "The one you do not keep is saved as a backup on this computer.";
+const cloudName = () => Y.cloud || "the shared folder";
+// what the person should know or do; nothing when all is well
+const notice = () => !Y.on ? "" : {
+  choose: () => h`<span>${Y.choose?.same_pc ? "The cloud folder has a different inventory from this computer." : `This computer and ${Y.text} both have changes that are not on the other one yet.`}</span><button class="main" data-do="sync-choose">Choose which to keep</button>`,
+  missing: () => h`<span>${Y.cloud || "The shared folder"} cannot be reached. Your changes are kept here and sent once it is back.</span><a class="button" href="#settings">Settings</a>`,
+  update: () => h`<span>${Y.text} has a newer Parts Drawer. Update this computer too, then it gets the changes.</span><a class="button" href="https://github.com/g0urav2410/parts-drawer/releases/latest" target="_blank" rel="noopener">Get the update</a>`,
+  trouble: () => h`<span>Sharing with your other computers is not working: ${Y.text} Your parts are safe here.</span><a class="button" href="#settings">Settings</a>`,
+}[Y.state]?.() || "";
+function drawNotice() {
+  const text = notice(), foot = $("#syncfoot");
+  let el = $("#notice");
+  if (!text) el?.remove();
+  else {
+    if (!el) { el = document.createElement("div"); el.id = "notice"; el.className = "notice"; el.setAttribute("role", "status"); }
+    if (el._was !== text.s) { put(el, text); el._was = text.s; }
+    if (main.firstElementChild !== el) main.prepend(el);
+  }
+  if (foot) { foot.hidden = !Y.on; foot.textContent = text ? "Not in sync" : Y.unsent || Y.waiting || Y.state === "first" ? "Syncing" : "In sync"; }
+  drawSync();
+}
+const typing = () => { const a = document.activeElement; return dialog.open || (a && /INPUT|TEXTAREA/.test(a.tagName) && a.value !== a.defaultValue); };
+let watching = 0;
+function watchSync() {
+  if (watching || S.phone) return;
+  watching = setInterval(async () => {
+    if (!Y.on) { clearInterval(watching); watching = 0; return; }
+    try { await lookSync(); } catch { /* the next thing the person does will say that the program is not running */ }
+  }, 2500);
+}
+async function lookSync() {
+  Y = await call("sync_state");
+  if (Y.on && Y.stamp !== S.stamp && !typing()) { await load(); render(); if (Y.source) toast(`Updated from ${Y.source}`); }
+  else drawNotice();
+}
+const cloudButtons = f => h`<div class="row">${f.found.map((c, i) => h`<button ${i ? "" : raw('class="main"')} data-do="sync-on" data-folder="${c.path}">Use ${c.name}</button>`)}${f.pick && h`<button data-do="sync-pick">${f.found.length ? "Another folder" : "Pick a folder"}</button>`}</div>
+  ${!f.pick && h`<form class="row" data-form="sync"><label style="flex:1">${f.found.length ? "Or type another folder" : "Folder that your cloud app keeps in step"}<input name="folder" required placeholder="${S.data_folder?.includes("\\") ? "D:\\Nextcloud" : "/home/me/Nextcloud"}"></label><button style="align-self:end">Use this folder</button></form>`}
+  ${!f.found.length && h`<p class="soft">No cloud folder was found. Install the app of Google Drive, OneDrive or Dropbox on this computer, or pick a folder that another program keeps in step.</p>`}`;
+function drawSync() {
+  const el = $("#syncbox");
+  if (!el || el.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName)) return;
+  const head = h`<h2>Same inventory on all your computers</h2>`;
+  const now = S.demo ? h`${head}<p class="soft">The demo keeps nothing, so there is nothing to share.</p>`
+    : !Y.on ? h`${head}<p>Share your inventory through a cloud folder, and every computer that uses the same folder shows the same parts. It is a backup away from this computer, too.</p>${ui.clouds ? cloudButtons(ui.clouds) : h`<p class="soft">Looking for cloud folders</p>`}
+      <p class="soft">Use one computer at a time, and give it a moment to upload before you switch. Your parts lists and datasheets then also go to that cloud service.</p>`
+    : h`${head}<p><b>${{ ok: Y.unsent ? "Sending your changes" : Y.waiting ? `In sync, ${plural(Y.waiting, "file")} still arriving` : "In sync", first: "Looking at the folder", choose: "Waiting for you to choose", missing: "Folder not found", update: "Waiting for an update", trouble: "Not working" }[Y.state]}</b>${Y.synced && `, last change ${when(Y.synced)}`}</p><code class="code">${Y.folder}</code>
+      ${Y.state === "missing" ? h`<p>Start your cloud app and sign in, and it goes on by itself. If the folder was deleted or moved, set it up again:</p>${ui.clouds && cloudButtons(ui.clouds)}`
+        : Y.others?.length ? h`<ul class="pcs">${Y.others.map(o => h`<li><b>${o.name}</b> <span class="soft">last change ${when(o.at)}</span></li>`)}</ul>`
+        : h`<p>Now do the same on your other computer: install Parts Drawer, open Settings there, and choose the same cloud folder.</p>`}
+      <div class="row">${Y.state !== "missing" && h`<button data-do="sync-now">Sync now</button>`}<button class="plain" data-do="sync-off">Stop sharing</button></div>`;
+  if (el._was !== now.s) { put(el, now); el._was = now.s; }
+}
+const findClouds = async () => { ui.clouds = await call("sync_find"); drawSync(); const w = $("#datawarn"); if (w && ui.clouds.inside) put(w, h`<p class="low-note">This folder is inside ${ui.clouds.inside}, which can damage it while the program is open. Move it to a normal folder, and use "Same inventory on all your computers" instead.</p>`); };
+async function syncOn(body) {
+  const first = !S.settings.ready;
+  toast("Looking at the folder");
+  try {
+    const got = await call("sync_on", body);
+    if (!got) return void (toastEl.hidden = true);
+    Y = got;
+    dialog.close();
+    await load(); render(); watchSync();
+    if (Y.state === "choose") return chooseDialog();
+    if (first && !S.settings.ready) return toast("No inventory there yet. If your other computer has just sent it, it appears here by itself.");
+    toast(first ? `Your inventory${Y.source && ` from ${Y.source}`} is here` : Y.state === "ok" ? `Sharing through ${cloudName()}` : "Set up", null);
+    if (first) go("home");
+  } catch (e) { toast(e.message, null, true); }
+}
+function chooseDialog() {
+  const c = Y.choose;
+  if (!c) return;
+  const lastly = m => `${m.why}${m.delta && !/^Marked/.test(m.why) ? ` ${Math.abs(m.delta)}` : ""}: ${m.part}`;
+  const one = (name, at, a, keep) => h`<section class="sheet pick"><h3>${name}</h3><p class="soft">${at ? `Last change ${when(at)}` : "What you see now"}</p>
+    <dl>${[["Parts", a.parts], ["Pieces counted", a.pieces], ["Places", a.places], ["Parts lists", a.projects]].map(([k, v]) => h`<dt>${k}</dt><dd class="num">${(+v || 0).toLocaleString()}</dd>`)}</dl>
+    <h4>Last stock changes</h4>${a.last?.length ? h`<ul>${a.last.map(m => h`<li>${lastly(m)} <span class="soft">${when(m.at)}</span></li>`)}</ul>` : h`<p class="soft">None</p>`}
+    <button class="main" data-do="sync-keep" data-keep="${keep}" data-key="${c.key}">Keep this one</button></section>`;
+  openDialog(h`<div class="body"><h2>Which inventory do you want to keep?</h2><p>Both were changed before they could be brought together. All your computers get the one you keep. ${LEFT}</p>
+    <div class="twopick">${one("This computer", "", c.mine, "mine")}${one(c.same_pc ? "The cloud folder" : c.name, c.at, c.theirs, "theirs")}</div>
+    <div class="row"><button data-do="close">Decide later</button></div></div>`, true);
+}
+
 /* ---- settings ---- */
 const REGION_MONEY = { IN: "INR", US: "USD", GB: "GBP", CA: "CAD", AU: "AUD", NZ: "NZD", JP: "JPY", CN: "CNY", KR: "KRW", BR: "BRL", MX: "MXN", CH: "CHF", SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN", CZ: "CZK", TR: "TRY", ZA: "ZAR", SG: "SGD", ID: "IDR", PH: "PHP", TH: "THB", VN: "VND", MY: "MYR", PK: "PKR", BD: "BDT", LK: "LKR", NP: "NPR", AE: "AED", IL: "ILS", UA: "UAH", RO: "RON", HU: "HUF", AR: "ARS", CL: "CLP", CO: "COP", TW: "TWD", HK: "HKD", EG: "EGP", NG: "NGN", KE: "KES", ...Object.fromEntries("DE FR IT ES NL BE AT IE PT FI GR SK SI EE LV LT LU MT CY HR".split(" ").map(c => [c, "EUR"])) };
 function likelyMoney() {
@@ -468,14 +556,15 @@ function viewWelcome() {
   document.body.classList.add("first");
   if ($("form[data-form=welcome]")) return;
   put(main, h`<div class="welcome"><h1>Parts Drawer</h1><p style="margin-top:8px">Know what parts you have, where they are, and what you can build. Everything stays on this computer.</p>
-    <form class="sheet" data-form="welcome"><div><h2>Before you start</h2><p class="soft">Prices use these. You can change them later in Settings.</p></div>${moneyFields(S.settings)}<div class="row"><button class="main">Start</button>${S.window && !S.demo && h`<button type="button" class="plain push" data-do="change-folder">I already have an inventory folder</button>`}</div></form></div>`);
+    <form class="sheet" data-form="welcome"><div><h2>Before you start</h2><p class="soft">Prices use these. You can change them later in Settings.</p></div>${moneyFields(S.settings)}<div class="row"><button class="main">Start</button>${S.window && !S.demo && h`<button type="button" class="plain push" data-do="change-folder">I already have an inventory folder</button>`}</div></form>${!S.demo && h`<p style="margin-top:16px">Do you already use Parts Drawer on another computer? <button class="plain" data-do="sync-join">Get that inventory</button></p>`}</div>`);
   document.title = "Welcome | Parts Drawer";
 }
 function viewSettings() {
   const s = S.settings, count = k => S.parts.filter(p => p.category === k.name).length;
   if (S.phone) return go("parts");
   call("phone").then(drawPhone).catch(e => toast(e.message, null, true));
-  put(main, h`<div class="top"><h1>Settings</h1></div><div class="settings"><section class="sheet" id="phonebox"><h2>Use it from your phone</h2></section>
+  findClouds().catch(() => {});
+  put(main, h`<div class="top"><h1>Settings</h1></div><div class="settings"><section class="sheet" id="phonebox"><h2>Use it from your phone</h2></section><section class="sheet" id="syncbox"></section>
     <form class="sheet" data-form="settings"><h2>Prices</h2>${moneyFields(s)}
       <h2>KiCad</h2><p class="soft">${S.kicad.found ? `KiCad was found${S.kicad.ready ? `, with ${S.kicad.footprints.toLocaleString()} footprints` : ", its libraries are loading"}.` : "KiCad was not found. That is fine if you do not use it. If you do, give its folder here."}</p>
       <label>Folder with KiCad's own libraries<input name="kicad_share" value="${s.kicad_share}" placeholder="Found by itself"></label>
@@ -486,7 +575,7 @@ function viewSettings() {
       <p class="soft" style="margin-bottom:10px">Rename them, choose which details each one keeps, or add your own.</p>
       <div class="sheet"><table><thead><tr><th></th><th>Kind</th><th class="hide-s">Details kept</th><th class="r">Parts</th><th></th></tr></thead><tbody>${kindGroups().map(([g, ks]) => [h`<tr class="group"><td colspan="5">${g}</td></tr>`,
         ks.map(k => h`<tr><td class="g"><span class="pic" style="${tint(k.name)}">${raw(glyph({ base: k.base, package: "" }))}</span></td><td class="what"><b>${k.name}</b>${k.words && h`<span>Also: ${k.words}</span>`}</td><td class="hide-s soft">${k.specs.join(", ")}</td><td class="r num">${count(k) || ""}</td><td class="r"><button class="small" data-do="edit-kind" data-kind="${k.name}">Edit</button></td></tr>`)])}</tbody></table></div></section>
-    <section class="sheet"><h2>Your data</h2><p>Everything is in this folder. Copy it to move to another computer.</p><code class="code">${S.data_folder}</code>${S.window && h`<div class="row"><button data-do="open-folder">Open this folder</button>${!S.demo && h`<button data-do="change-folder">Use another folder</button>`}</div>`}
+    <section class="sheet"><h2>Your data</h2><p>Everything is in this folder. Copy it to move to another computer.</p><code class="code">${S.data_folder}</code><div id="datawarn"></div>${S.window && h`<div class="row"><button data-do="open-folder">Open this folder</button>${!S.demo && h`<button data-do="change-folder">Use another folder</button>`}</div>`}
       <div class="row"><button data-do="backup">Back up now</button><a class="button" href="/export/parts.csv">Export all parts</a><button data-do="import">Bring in a list or stock sheet</button></div>
       <p class="soft">A backup is also made on each day you use it. An exported sheet can be brought back in here or in another Parts Drawer.</p><p class="soft">Version ${S.version}</p></section></div>`);
 }
@@ -706,13 +795,20 @@ const DO = {
   kicad: kicadDialog, "copy-path": async () => { const i = $("#libpath"); i.select(); try { await navigator.clipboard.writeText(i.value); toast("Copied"); } catch { toast("Press Ctrl+C to copy"); } },
   "open-folder": () => call("open_folder").catch(e => toast(e.message, null, true)),
   "change-folder": async () => { try { if (await call("change_folder")) toast("Opening the other inventory"); } catch (e) { toast(e.message, null, true); } },
+  "sync-on": d => syncOn({ folder: d.folder }), "sync-pick": () => syncOn({ pick: true }), "sync-choose": () => chooseDialog(),
+  "sync-join": async () => { try { const f = await call("sync_find"); openDialog(h`<div class="body"><h2>Get your inventory from the other computer</h2><p>First open Settings on that computer and choose "Same inventory on all your computers". Then pick the same cloud folder here.</p>${cloudButtons(f)}<div class="row"><button data-do="close">Cancel</button></div></div>`); } catch (e) { toast(e.message, null, true); } },
+  "sync-now": async () => { toast("Looking at the folder"); try { Y = await call("sync_now"); await lookSync(); if (Y.state === "ok" && S.stamp === Y.stamp) toast("In sync"); } catch (e) { toast(e.message, null, true); } },
+  "sync-off": () => confirmBox("Stop sharing on this computer?", "Your parts stay here, and the cloud folder keeps the last copy. Other computers go on sharing with each other.", "Stop sharing", { do: "sync-off-yes" }),
+  "sync-off-yes": async () => { try { await call("sync_off"); Y = { on: false, stamp: S.stamp }; dialog.close(); drawNotice(); toast("This computer no longer shares"); } catch (e) { toast(e.message, null, true); } },
+  "sync-keep": async d => { try { Y = await call("sync_choose", { keep: d.keep, key: d.key }); dialog.close(); await load(); render(); toast("Done. Your other computers get it, too."); } catch (e) { toast(e.message, null, true); try { Y = await call("sync_state"); if (Y.choose) chooseDialog(); else dialog.close(); } catch { /* said already */ } } },
   backup: () => act("backup", {}, "Backup saved in the data folder"),
   theme: () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; document.documentElement.dataset.theme = t; localStorage.setItem("theme", t); render(); },
   close: () => dialog.close(),
 };
 async function attach(id, kind, file) {
   try {
-    const r = await fetch(`/attach?id=${id}&kind=${kind}`, { method: "POST", headers: { "X-Parts-Drawer": "1" }, body: file }), j = await r.json();
+    const r = await fetch(`/attach?id=${id}&kind=${kind}`, { method: "POST", headers: asking(), body: file }), j = await r.json();
+    if (r.status === 409) await showNew();
     if (!r.ok) throw new Error(j.error);
     await load(); render(); toast(kind === "photo" ? "Photo saved" : "Datasheet saved");
   } catch (e) { toast(e.message, null, true); }
@@ -752,6 +848,7 @@ document.addEventListener("click", e => {
 document.addEventListener("submit", async e => {
   e.preventDefault();
   const f = e.target, d = new FormData(f), id = +f.dataset.id, kind = f.dataset.form;
+  if (kind === "sync") return syncOn({ folder: d.get("folder") });
   if (kind === "look") { ui.find = $("#homefind").value; ui.cat = ""; ui.show = "all"; return go("parts"); }
   if (kind === "quick") {
     if (!ui.text.trim()) return;
@@ -837,6 +934,7 @@ async function pairPhone() {
 }
 pairPhone().then(load).then(() => {
   render();
+  if (!S.phone) call("sync_state").then(y => { Y = y; drawNotice(); if (Y.on) watchSync(); }).catch(() => {});
   const wait = () => S.kicad.found && !S.kicad.ready && setTimeout(async () => { try { await load(); if (S.kicad.ready && !dialog.open && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName)) render(); } catch { return; } wait(); }, 2500);
   wait();
 }).catch(e => put(main, h`<div class="sheet empty"><h2>${/phone|code/.test(e.message) ? "This phone is not connected" : "Parts Drawer is not answering"}</h2><p>${e.message}</p></div>`));

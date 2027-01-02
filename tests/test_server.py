@@ -61,6 +61,23 @@ class Doors(unittest.TestCase):
         self.assertIn("SameSite=Strict", heads["Set-Cookie"])
         return {"Cookie": heads["Set-Cookie"].split(";")[0]}
 
+    def test_a_screen_from_before_another_computer_took_over(self):
+        self.app.sync.state["stamp"] = "new"
+        body = {"id": self.part, "mode": "take", "qty": 1}
+        code, got, _ = self.ask(0, "POST", "/api/stock", body, **{"X-Inventory": "old"})
+        self.assertEqual(code, 409)
+        self.assertIn("another computer", got["error"])
+        self.assertEqual(self.app.store.one("part", self.part, "part")["qty"], 5)
+        code, got, _ = self.ask(0, "POST", "/api/state", {}, **{"X-Inventory": "old"})
+        self.assertEqual((code, got["ok"]["stamp"]), (200, "new"))
+        self.assertEqual(self.ask(0, "POST", "/api/stock", body, **{"X-Inventory": "new"})[0], 200)
+
+    def test_sharing_is_set_up_at_the_computer_only(self):
+        cookie = self.pair()
+        for name in ("sync_state", "sync_find", "sync_on", "sync_off", "sync_now", "sync_choose"):
+            self.assertEqual(self.ask(1, "POST", "/api/" + name, {}, **cookie)[0], 403, name)
+        self.assertEqual(self.ask(0, "POST", "/api/sync_state", {})[1]["ok"]["on"], False)
+
     def test_computer_door_refuses_others(self):
         self.assertEqual(self.ask(0, "GET", "/", Host="evil.example")[0], 403)
         self.assertEqual(self.ask(0, "POST", "/api/state", {}, header=False)[0], 403)

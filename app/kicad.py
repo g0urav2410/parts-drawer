@@ -115,7 +115,8 @@ class KiCad:
         for path in files:
             nick = os.path.basename(path)[:-10]
             with open(path, encoding="utf-8") as f:
-                out += [f"{nick}:{n}" for n in re.findall(r'^(?:\t|  )\(symbol "([^"]+)"', f.read(), re.M)]
+                while lines := f.readlines(1 << 18):  # in small bites: a whole library at once would stop every screen for a second
+                    out += [f"{nick}:{n}" for n in re.findall(r'^(?:\t|  )\(symbol "([^"]+)"', "".join(lines), re.M)]
         if self.cache:
             with open(self.cache, "w", encoding="utf-8") as f:
                 json.dump({"stamp": stamp, "symbols": out}, f)

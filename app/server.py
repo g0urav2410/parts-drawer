@@ -1,6 +1,7 @@
 """Parts Drawer: serves the screen and the KiCad library to this computer, and to paired phones when switched on."""
 import argparse
 import base64
+import contextlib
 import hmac
 import http.cookies
 import ipaddress
@@ -20,12 +21,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import kicad
 import lights
 import lists
+import sync
 from store import Problem, Store
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
 PORT = 8137
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 KICAD_TOKEN = "parts-drawer"
 # What a paired phone may do. Settings, files on this computer, deleting and joining stay at the computer.
 PHONE_MAY = {"state", "history", "stock", "count_up", "split", "drop_spot", "undo", "quick_preview", "quick_add", "edit_part", "add_place", "receive",
@@ -51,6 +53,8 @@ class App:
     phone_server = None
     window = None  # set when it runs as an app with a window of its own
     phone_poll = 0.5
+    live = False  # True while it is answering; tests look at the cloud folder step by step instead
+
     def __init__(self, data, port=PORT, use_kicad=True, demo=False):
         self.data, self.port, self.use_kicad, self.demo = data, port, use_kicad, demo
         self.lights = lights.Lights()
@@ -61,6 +65,7 @@ class App:
         if self.store.upgraded_from == 1:  # version 1 always looked beside its own folder
             self.store.save_settings(kicad_projects=os.path.dirname(os.path.dirname(HERE)))
         self.connect_kicad()
+        self.sync = sync.Sync(self)
         self.store.backup(self.backups)
 
     def connect_kicad(self):
@@ -71,13 +76,19 @@ class App:
         self.store.kicad = self.kicad
 
     def start_kicad(self):
-        self.kicad.load_in_background(self.store.suggest_missing)
+        self.kicad.load_in_background(lambda: self.sync.quietly(self.store.suggest_missing))
+
+    def inventory_changed(self):
+        """Another computer's inventory was taken over."""
+        if self.kicad.ready:
+            self.sync.quietly(self.store.suggest_missing)
 
     # ---- actions the screen can call: POST /api/<name> -----------------
     def do_state(self):
         s = self.store.state()
         s["kicad"] = {"found": bool(self.kicad.share), "ready": self.kicad.ready, "footprints": len(self.kicad.footprints),
                       "file": os.path.join(self.data, "Parts Drawer.kicad_httplib")}
+        s["stamp"] = self.sync.stamp
         s["data_folder"], s["demo"], s["version"], s["phone"], s["window"] = self.data, self.demo, VERSION, False, bool(self.window)
         return s
 
@@ -126,6 +137,39 @@ class App:
         if not self.phone_server:
             return {"on": False}
         return {"on": True, "address": f"http://{where}:{self.port + 1}" if where else "", "key": self.store.private("phone_key")}
+
+    # ---- the same inventory on several computers ---------------------------
+    # These exchange the inventory, so they must not count as a request that is using it. See handler().
+    def do_sync_state(self):
+        return self.sync.tell()
+
+    def do_sync_find(self):
+        """Cloud folders on this computer, and whether the live inventory is inside one, where it can be damaged."""
+        found = sync.find()
+        return {"found": found, "pick": bool(self.window), "inside": next((f["name"] for f in found if sync.inside(self.data, f["path"])), "")}
+
+    def do_sync_on(self, folder="", pick=False):
+        if pick:
+            if not self.window:
+                raise Problem("Type the folder instead.")
+            folder = self.window.pick_folder(os.path.expanduser("~"))
+            if not folder:
+                return None
+        self.sync.turn_on(folder)
+        return self.sync.tell()
+
+    def do_sync_off(self):
+        self.sync.turn_off()
+
+    def do_sync_now(self):
+        self.sync.round(final=True, wait=10)
+        return self.sync.tell()
+
+    def do_sync_choose(self, keep, key):
+        if keep not in ("mine", "theirs"):
+            raise Problem("Choose one of the two.")
+        self.sync.choose(keep, key)
+        return self.sync.tell()
 
     # ---- lights in the drawers -------------------------------------------
     def do_light(self, ids, stay=False):
@@ -347,6 +391,7 @@ class App:
             f.write(body)
         with self.store.tx():
             self.store.db.execute(f"UPDATE part SET {col}=? WHERE id=?", (name, part_id))
+            self.sync.attached(name)
         return name
 
     def do_detach(self, id, kind):
@@ -463,27 +508,31 @@ def handler(app, phone=False):
                 return
             path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
             try:
-                if phone:  # the empty screen for anyone near, the inventory only for a paired phone
-                    if path.startswith("/files/"):
-                        return self.file(app.files, path[7:]) if self.paired() else self.send(401, {"error": "Not paired"})
-                    if path.startswith(("/kicad", "/export")):
-                        return self.send(404, {"error": "Not found"})
-                if path.startswith("/kicad/v1"):
-                    if self.headers.get("Authorization") != f"Token {KICAD_TOKEN}":
-                        return self.send(401, {"error": "Wrong token"})
-                    got = app.kicad_get(path[len("/kicad/v1"):])
-                    return self.send(200, got) if got is not None else self.send(404, {"error": "Not found"})
-                if path == "/ping":
-                    return self.send(200, {"program": "Parts Drawer", "window": bool(app.window)})
-                if path == "/export/parts.csv":
-                    return self.send(200, app.store.csv_parts(), "text/csv", {"Content-Disposition": "attachment; filename=parts.csv"})
-                if path == "/export/buy-list.csv":
-                    return self.send(200, app.store.csv_buy(), "text/csv", {"Content-Disposition": "attachment; filename=buy-list.csv"})
-                if path.startswith("/files/"):
-                    return self.file(app.files, path[7:])
-                return self.file(WEB, "index.html" if path == "/" else path[1:])
+                with app.sync.request():
+                    self.answer(path)
             except Exception as e:
                 self.oops(e)
+
+        def answer(self, path):
+            if phone:  # the empty screen for anyone near, the inventory only for a paired phone
+                if path.startswith("/files/"):
+                    return self.file(app.files, path[7:]) if self.paired() else self.send(401, {"error": "Not paired"})
+                if path.startswith(("/kicad", "/export")):
+                    return self.send(404, {"error": "Not found"})
+            if path.startswith("/kicad/v1"):
+                if self.headers.get("Authorization") != f"Token {KICAD_TOKEN}":
+                    return self.send(401, {"error": "Wrong token"})
+                got = app.kicad_get(path[len("/kicad/v1"):])
+                return self.send(200, got) if got is not None else self.send(404, {"error": "Not found"})
+            if path == "/ping":
+                return self.send(200, {"program": "Parts Drawer", "window": bool(app.window)})
+            if path == "/export/parts.csv":
+                return self.send(200, app.store.csv_parts(), "text/csv", {"Content-Disposition": "attachment; filename=parts.csv"})
+            if path == "/export/buy-list.csv":
+                return self.send(200, app.store.csv_buy(), "text/csv", {"Content-Disposition": "attachment; filename=buy-list.csv"})
+            if path.startswith("/files/"):
+                return self.file(app.files, path[7:])
+            return self.file(WEB, "index.html" if path == "/" else path[1:])
 
         def file(self, folder, name):
             full = os.path.join(folder, name)
@@ -519,14 +568,23 @@ def handler(app, phone=False):
                     if not url.path.startswith("/api/") or name not in PHONE_MAY:
                         return self.send(403, {"error": "Do this on the computer. It cannot be done from a phone."})
                     if name == "state":
-                        return self.send(200, {"ok": app.phone_state()})
+                        with app.sync.request():
+                            return self.send(200, {"ok": app.phone_state()})
+                stamp = self.headers.get("X-Inventory")
                 if url.path == "/attach":
                     q = dict(urllib.parse.parse_qsl(url.query))
-                    return self.send(200, {"ok": app.attach(int(q["id"]), q["kind"], body)})
+                    with app.sync.request(stamp):
+                        return self.send(200, {"ok": app.attach(int(q["id"]), q["kind"], body)})
                 action = getattr(app, "do_" + url.path[5:], None) if re.fullmatch(r"/api/[a-z_]+", url.path) else None
                 if not action:
                     return self.send(404, {"error": "Not found"})
-                self.send(200, {"ok": action(**(json.loads(body) if body else {}))})
+                given = json.loads(body) if body else {}
+                apart = url.path.startswith("/api/sync_")
+                with contextlib.nullcontext() if apart else app.sync.request(None if url.path == "/api/state" else stamp):
+                    got = action(**given)
+                self.send(200, {"ok": got})
+            except sync.Stale:
+                self.send(409, {"error": "Your inventory was just updated from another computer. Look again, then repeat what you did."})
             except Problem as e:
                 self.send(400, {"error": str(e)})
             except (TypeError, KeyError, ValueError) as e:
@@ -596,6 +654,9 @@ def start(data, port, demo=False):
     except BaseException:
         server.server_close()
         raise
+    app.live = True
+    if app.sync.on:
+        app.sync.begin()
     app.start_kicad()
     server.RequestHandlerClass = handler(app)
     try:
@@ -606,10 +667,12 @@ def start(data, port, demo=False):
 
 
 def stop(server, app):
-    server.server_close()
     app.close_phone_door()
+    app.sync.finish()  # before the port is free, so that a quick new start cannot send at the same time
+    server.server_close()
     app.lights.off()
-    app.store.db.close()
+    with app.store.lock:
+        app.store.db.close()
 
 
 def serve(a, data):
